@@ -19,6 +19,8 @@ from app.engine.store import Event
 from app.engine.worker import Worker
 from app.llm.advisor import Advisor
 from app.llm.client import open_llm
+from app.portal.api import router as portal_api
+from app.portal.setup import prepare_portal
 from app.rules.documents import load_library
 from app.rules.finder import open_rule_book
 from app.settings import load_settings
@@ -31,6 +33,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = load_settings()
     db = await open_pool(settings.database_url)
+    await prepare_portal(db)
     city = City(settings.city_url, settings.city_key)
     llm = await open_llm(db, settings.gemini_key, spare=settings.spare_model)
     advisor = Advisor(db, settings.gemini_key)
@@ -57,6 +60,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await desk.resume()
 
     app.state.settings = settings
+    app.state.db = db
     app.state.intake = intake
 
     background = [
@@ -77,6 +81,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Golden Hour", lifespan=lifespan)
 app.include_router(event_api)
+app.include_router(portal_api)
 
 
 @app.get("/health")
