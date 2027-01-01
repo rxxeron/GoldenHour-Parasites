@@ -41,8 +41,18 @@ export interface BankDocument {
   run_id: string | null;
 }
 
+/** Whole Taka. `loose` is neither frozen nor known to be cashed out. */
+export interface Money {
+  stolen: number;
+  frozen: number;
+  for_now: number;
+  cash: number;
+  loose: number;
+}
+
 export interface CaseSummary {
   case_key: number;
+  run_key: number;
   run_id: string;
   case_id: string;
   bank: string;
@@ -56,6 +66,8 @@ export interface CaseSummary {
   closed_at: string | null;
   freeze_count: number;
   active_freeze_amount: number;
+  customer_name: string | null;
+  money: Money | null;
 }
 
 export interface Freeze {
@@ -76,23 +88,33 @@ export interface Freeze {
 
 export interface StepCorrection {
   correction_key: number;
-  step_key: number;
   written_by: string;
   why: string;
   written_at: string;
 }
 
-export interface CorrectionSummary {
-  correction_key: number;
+export interface CorrectionSummary extends StepCorrection {
   case_key: number;
   case_id: string;
   run_id: string;
-  step_key: number;
-  step_kind: string;
   step_summary: string;
-  written_by: string;
-  why: string;
-  written_at: string;
+}
+
+/** `can_open` is false for a case that doesn't involve this bank. */
+export interface LinkedCase {
+  case_key: number;
+  case_id: string;
+  bank: string;
+  stolen_amount: number | null;
+  shared_accounts: string[];
+  can_open: boolean;
+}
+
+export interface LinkedCluster {
+  run_id: string;
+  account_id: string;
+  bank: string;
+  cases: LinkedCase[];
 }
 
 export interface Step {
@@ -108,33 +130,20 @@ export interface Step {
   corrections: StepCorrection[];
 }
 
-export interface Movement {
-  ref: string;
-  at: string;
-  amount: number;
-  from_account: string;
-  to_account: string;
-  to_bank: string;
+/** An account that stolen money reached. Only its own bank gets the account's id. */
+export interface Stop {
+  bank: string;
+  account_id: string | null;
   verdict: "CRIMINAL" | "UNSURE" | "HONEST" | null;
+  received: number;
+  frozen: number;
+  for_now: number;
 }
 
-export interface LinkedCase {
-  case_key: number;
-  case_id: string;
-  run_id: string;
-  bank: string;
-  stolen_amount: number | null;
-  outcome: string | null;
-  opened_at: string;
-  shared_accounts: string[];
-  can_open: boolean;
-}
-
-export interface LinkedCluster {
-  run_id: string;
-  account_id: string;
-  bank: string;
-  cases: LinkedCase[];
+/** `source` and `target` are positions in `stops`. */
+export interface Trail {
+  stops: Stop[];
+  flows: { source: number; target: number; amount: number; at: string }[];
 }
 
 export interface CaseDetail {
@@ -155,8 +164,63 @@ export interface CaseDetail {
   report_to_bank: string | null;
   freezes: Freeze[];
   steps: Step[];
-  movements: Movement[];
+  customer_name: string | null;
+  customer_wrote: string | null;
+  money: Money | null;
+  trail: Trail;
   linked_cases: LinkedCase[];
+  llm_cost_usd: number;
+  llm_calls: number;
+}
+
+export interface BankMoney extends Money {
+  run_key: number;
+  run_id: string;
+  bank: string;
+  name: string;
+  cases: number;
+  open_cases: number;
+}
+
+/** A request of ours that a bank refused. */
+export interface Refusal {
+  run_id: string;
+  at: string;
+  summary: string;
+  result: string;
+  solved: boolean;
+}
+
+export interface AdminActivity {
+  recent_steps: {
+    step_key: number;
+    run_id: string;
+    case_id: string | null;
+    bank: string | null;
+    at: string;
+    summary: string;
+    result: string | null;
+  }[];
+}
+
+export interface AdminFailures {
+  events: { run_id: string; n: number; kind: string; at: string; attempts: number; handled: boolean; error: string }[];
+  llm_errors: {
+    call_key: number;
+    run_id: string | null;
+    task: string;
+    model: string;
+    error: string;
+    called_at: string;
+  }[];
+}
+
+export interface AdminCosts {
+  total_cost_usd: number;
+  total_calls: number;
+  unassigned_cost_usd: number;
+  by_model: { model: string; calls: number; cost_usd: number }[];
+  by_case: { case_key: number; run_id: string; case_id: string; bank: string; calls: number; cost_usd: number }[];
 }
 
 /** The message is always a sentence that we can show. `status` is 0 when there was no answer at all. */
