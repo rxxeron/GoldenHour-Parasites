@@ -74,6 +74,27 @@ export interface Freeze {
   renewed_at: string;
 }
 
+export interface StepCorrection {
+  correction_key: number;
+  step_key: number;
+  written_by: string;
+  why: string;
+  written_at: string;
+}
+
+export interface CorrectionSummary {
+  correction_key: number;
+  case_key: number;
+  case_id: string;
+  run_id: string;
+  step_key: number;
+  step_kind: string;
+  step_summary: string;
+  written_by: string;
+  why: string;
+  written_at: string;
+}
+
 export interface Step {
   step_key: number;
   at: string;
@@ -84,6 +105,7 @@ export interface Step {
   documents: string[];
   evidence: string[];
   unsure: string | null;
+  corrections: StepCorrection[];
 }
 
 export interface Movement {
