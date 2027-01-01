@@ -10,7 +10,7 @@ from app.cases.casefile import CaseFile, Tools
 from app.cases.release import ReleaseCase
 from app.cases.rule_change import confirm_again
 from app.cases.theft import TheftCase
-from app.cases.understand import TRANSFER_ID, understand
+from app.cases.understand import named_transfers, understand
 from app.engine import store
 from app.engine.store import Event, RunningRun
 from app.llm.costs import CaseRef, add_message_cost_to_case
@@ -168,7 +168,7 @@ class Desk:
 
     async def _known_case(self, run: RunningRun, message: dict, facts: MessageFacts):
         """A case about the same theft: the same transfer, the same victim, or a relative of the victim."""
-        refs = TRANSFER_ID.findall(f"{message['transfer_ref']} {message['text']}")
+        refs = list(named_transfers(message["text"], message["transfer_ref"], facts))
         return await self._tools.db.fetchrow(
             """select distinct c.case_key, c.case_id, c.closed_at from cases c join messages m using (case_key)
                where c.run_key = $1 and c.kind = 'THEFT' and (

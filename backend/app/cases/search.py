@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from app.cases.casefile import LOOK_AGAIN, Caller, CaseFile
-from app.cases.understand import TRANSFER_ID
+from app.cases.understand import TRANSFER_ID, named_transfers
 from app.engine.city import CityError
 from app.engine.ledger import CASH, Entry, Transfer
 from app.llm.client import LLMError
@@ -57,7 +57,7 @@ async def find_theft(case: CaseFile) -> Theft | None:
     """Look in the bank's records first. Ask the caller only when those are not enough."""
     while case.minutes_left >= LOOK_AGAIN:
         callers = await case.callers()
-        named = {ref for caller in callers for ref in TRANSFER_ID.findall(f"{caller.transfer_ref} {caller.body}")}
+        named = set().union(*(named_transfers(each.body, each.transfer_ref, each.facts) for each in callers))
         if theft := await _look_in_records(case, named, callers):
             return theft
         named |= await _ask_for_transfers(case, callers)
@@ -69,6 +69,16 @@ async def find_theft(case: CaseFile) -> Theft | None:
                 return None
             await case.something_new(minutes=LOOK_AGAIN)
     return None
+
+
+async def saved_theft(case: CaseFile) -> Theft:
+    """The theft that this case already found."""
+    refs = await case.tools.db.fetchval("select stolen_refs from cases where case_key = $1", case.key)
+    callers = await case.callers()
+    transfers = tuple([await case.ledger.transfer(ref) for ref in refs])
+    sources = {transfer.from_account for transfer in transfers}
+    victim = next((caller for caller in callers if sources & set(caller.accounts)), callers[0])
+    return Theft(transfers, victim)
 
 
 async def _look_in_records(case: CaseFile, named: set[str], callers: list[Caller]) -> Theft | None:

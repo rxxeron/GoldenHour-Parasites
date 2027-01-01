@@ -1,0 +1,29 @@
+# Caddy gets the HTTPS certificate for SITE by itself.
+{$SITE} {
+	# Every request, accepted or not: time, address, headers, status, size and how long it took.
+	# Caddy hides the Authorization and Cookie headers. What the city sent is in the events table.
+	log {
+		output file /var/log/caddy/requests.log {
+			roll_size 50MiB
+			roll_keep 10
+		}
+		format json {
+			time_format iso8601
+		}
+	}
+	handle /version {
+		respond "{$VERSION}"
+	}
+	@backend path /events /health /api/*
+	handle @backend {
+		reverse_proxy backend:9000 {
+			# While the backend restarts, hold a request for a moment instead of failing it
+			lb_try_duration 4s
+		}
+	}
+	handle {
+		root * /srv/portal
+		try_files {path} /index.html
+		file_server
+	}
+}
