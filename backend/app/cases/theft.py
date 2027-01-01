@@ -6,6 +6,7 @@ from collections.abc import Coroutine
 from app.cases import replies
 from app.cases.casefile import LOOK_AGAIN, CaseFile
 from app.cases.freezing import Freezer
+from app.cases.notes import check_notes
 from app.cases.picture import Picture, look, regrets_own_payment
 from app.cases.proof import Proof
 from app.cases.search import Theft, find_theft
@@ -40,7 +41,8 @@ class TheftCase:
         """Follow the money and freeze it wherever it stops, until nothing is left to do."""
         case = self._case
         advice = await second_opinion(case, theft)
-        picture = await look(case, theft, advice)
+        notes = {} if regrets_own_payment(theft.victim.facts) else await check_notes(case, theft, proof)
+        picture = await look(case, theft, advice, notes)
         freezer = Freezer(case, proof, picture)
         while True:
             freezer.picture = picture
@@ -58,7 +60,7 @@ class TheftCase:
             if not (freezing or in_review or unsure) or case.minutes_left < LOOK_AGAIN:
                 return picture
             await case.something_new(minutes=LOOK_AGAIN)
-            picture = await look(case, theft, advice)
+            picture = await look(case, theft, advice, notes)
 
     def _start(self, name: str, work: Coroutine) -> None:
         """Each account is watched once and secured once at a time."""
@@ -81,9 +83,9 @@ class TheftCase:
         if statement := proof.statement_in_hand:
             evidence.append(statement)
         language = theft.victim.facts.language
-        is_quarrel = regrets_own_payment(theft.victim.facts) and not picture.reasons(Verdict.CRIMINAL)
-        if not held and (is_quarrel or _everyone_looks_honest(picture)):
-            if is_quarrel or _report_is_contradicted(picture):
+        no_theft = _report_is_contradicted(picture) and not picture.reasons(Verdict.CRIMINAL)
+        if not held and (no_theft or _everyone_looks_honest(picture)):
+            if no_theft:
                 report = f"No freeze. The records don't support a theft of {theft.total:,} Tk. {picture.reasons()}"
                 await self._case.close("REJECTED", replies.NOT_A_THEFT[language], report, evidence)
             else:

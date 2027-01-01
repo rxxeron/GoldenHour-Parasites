@@ -20,6 +20,16 @@ What we chose, what we rejected, and where the design stops. Each part owner add
 
 **Limit:** The weights come from the banks' documents and twelve practice cases. We have no large set of past cases to tune them on.
 
+## A note on the payment makes us ask first
+
+**Chosen:** When a reported payment carries a note, such as "rent" or "laptop", we ask the caller how it happened before we freeze anything. A model compares the answer with the note. A story that explains the note changes nothing, and the other signs decide. One that doesn't counts four points for the account that was paid.
+
+**Why:** A thief can write "rent" to look innocent, and a liar can forget that their own note says "laptop". Only the story tells the two apart.
+
+**Rejected:** Ignoring notes, because we froze an innocent seller in a test. Trusting them, because we told a real victim that it wasn't a theft.
+
+**Limit:** It costs about 5 city minutes, and the money can leave in that time. A liar with a good story can still get through, as long as the account also looks criminal.
+
 ## Accounts from one attack are judged together
 
 **Chosen:** When an attack empties a wallet into three accounts in two minutes, one clear mule makes the other two more suspicious.

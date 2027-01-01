@@ -174,6 +174,7 @@ class FooledModel:
     def __init__(self, facts: dict):
         self._facts = facts
         self._file: dict | None = None
+        self.explains_note: bool | None = None  # None means that no model is there
 
     def reads_files_as(self, **facts) -> None:
         nothing = {"accounts": [], "names": [], "reference": None, "dated": None, "unreadable": None}
@@ -187,6 +188,9 @@ class FooledModel:
                 return MessageFacts.model_validate({**nothing, **about, **self._facts})
             case "CHECK_STORY":
                 return shape(fits_the_records=True, why="It all fits.")
+            case "CHECK_NOTE" if self.explains_note is not None:
+                known = self.explains_note
+                return shape(someone_got_in=known, mentions_the_reason=False, why="So the story says.")
             case "READ_FILE" if self._file:
                 return shape.model_validate(self._file)
         raise LLMError("No model is there")

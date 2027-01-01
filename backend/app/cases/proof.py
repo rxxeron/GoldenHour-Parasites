@@ -29,6 +29,10 @@ class Proof:
         for task in (*self._answers.values(), *filter(None, [self._report])):
             task.cancel()
 
+    async def story(self) -> Answer | None:
+        """How it happened, in the caller's words."""
+        return await self._ask(STATEMENTS[0])
+
     async def statement(self) -> str | None:
         """Any answer of the caller counts as a statement."""
         for info in STATEMENTS:
