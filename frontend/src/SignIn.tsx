@@ -13,7 +13,10 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
     setBusy(true);
     setProblem(undefined);
     try {
-      if (isNew) await post("/sign-up", { email, password, bank });
+      if (isNew) {
+        await post("/sign-up", { email, password, bank });
+        setIsNew(false);
+      }
       await post("/sign-in", { email, password });
       await onSignedIn();
     } catch (error) {

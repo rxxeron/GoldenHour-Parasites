@@ -34,13 +34,40 @@ export function useLoaded<T>(path: string, every?: number): Loaded<T> {
   useEffect(() => {
     setData(undefined);
     setError(undefined);
-    void reload();
-    const timer = every ? setInterval(() => void reload(), every) : undefined;
+    let stopped = false;
+    let timer: number | undefined;
+
+    async function poll() {
+      let terminal = false;
+      const id = ++requestId.current;
+      try {
+        const next = await get<T>(path);
+        if (!stopped && id === requestId.current) {
+          setData(next);
+          setError(undefined);
+        }
+      } catch (problem) {
+        if (!(problem instanceof ApiError)) throw problem;
+        terminal = problem.status === 401 || problem.status === 403 || problem.status === 404;
+        if (!stopped && id === requestId.current) {
+          setError(problem);
+        }
+      }
+      if (!stopped && every && !terminal) {
+        timer = window.setTimeout(() => {
+          if (!stopped && !document.hidden) void poll();
+          else if (!stopped) timer = window.setTimeout(() => void poll(), every);
+        }, every);
+      }
+    }
+
+    void poll();
     return () => {
+      stopped = true;
       requestId.current += 1;
-      if (timer !== undefined) clearInterval(timer);
+      if (timer !== undefined) clearTimeout(timer);
     };
-  }, [reload, every]);
+  }, [path, every]);
 
   return { data, error, reload };
 }

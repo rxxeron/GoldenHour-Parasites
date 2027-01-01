@@ -52,6 +52,10 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: 400m
     cpus: 0.4
+    healthcheck:
+      test: ["CMD", "/srv/.venv/bin/python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9100), 2).close()"]
+      interval: 10s
+      start_period: 10s
 
   web:
     <<: *logs
@@ -65,6 +69,10 @@ services:
       VERSION: ${VERSION:-unknown}
     ports: ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443"]
     volumes: ["certificates:/data", "requests:/var/log/caddy"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 80 && nc -z 127.0.0.1 443"]
+      interval: 10s
+      start_period: 10s
 
 volumes:
   records:

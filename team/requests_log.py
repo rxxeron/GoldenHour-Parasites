@@ -1,6 +1,7 @@
 """Follows the web server's request log and says in plain words what each visitor did."""
 
 import json
+import os
 import re
 import threading
 import time
@@ -113,6 +114,6 @@ class RequestLog:
                     self.add(line.decode("utf-8", "replace"))
                 continue
             now = self._path.stat()
-            if now.st_size < log.tell():
+            if now.st_ino != os.fstat(log.fileno()).st_ino or now.st_size < log.tell():
                 return
             time.sleep(0.5)
