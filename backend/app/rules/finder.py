@@ -36,8 +36,8 @@ class RuleInWords(BaseModel):
     temporary_freeze_lasts_minutes: int | None
     most_taka_per_request: int | None
     only_one_request_per_case: bool
-    approval_needed_above_taka: int | None
-    police_report_needed_above_taka: int | None
+    most_taka_without_approval: int | None
+    most_taka_without_police_report: int | None
     night_desk_opens: CityHour | None
     night_desk_closes: CityHour | None
 
@@ -51,8 +51,8 @@ class RuleInWords(BaseModel):
             temporary_freeze_lasts_minutes=rule.lasts_minutes,
             most_taka_per_request=rule.most_per_request,
             only_one_request_per_case=rule.one_request_per_case,
-            approval_needed_above_taka=rule.approval_above,
-            police_report_needed_above_taka=rule.police_report_above,
+            most_taka_without_approval=rule.approval_above,
+            most_taka_without_police_report=rule.police_report_above,
             night_desk_opens=rule.night_desk_opens,
             night_desk_closes=rule.night_desk_closes,
         )
@@ -69,8 +69,8 @@ class RuleInWords(BaseModel):
             "lasts_minutes": self.temporary_freeze_lasts_minutes,
             "most_per_request": self.most_taka_per_request,
             "one_request_per_case": self.only_one_request_per_case,
-            "approval_above": self.approval_needed_above_taka,
-            "police_report_above": self.police_report_needed_above_taka,
+            "approval_above": self.most_taka_without_approval,
+            "police_report_above": self.most_taka_without_police_report,
             "night_desk_opens": self.night_desk_opens,
             "night_desk_closes": self.night_desk_closes,
         }
@@ -82,14 +82,15 @@ new document. Give the rule as it is from now on.
 
 - Keep what the new document doesn't mention. Null means that there is no such limit or need, never that the document
   is silent.
-- allows_freezes is false only if the bank ends this way of freezing money.
+- allows_freezes: whether a request can still name this rule. It is false when the new document ends this way of
+  freezing, also when it sends us to another document instead. Then the other answers don't matter.
 - Trace: the transfer that brought the money to the account.
 - Account check: a look at the account that received the money.
 - Statement (বক্তব্য): what the caller tells us.
 - Approval: from the bank's duty manager, before the request.
 - Police report: also called GD copy. For a temporary freeze, it is what making the freeze permanent needs.
-- "Up to and including 25,000 Tk without it" means that it is needed above 25000. "From 25,000 Tk" means above 24999.
-  "Always" means above 0.
+- "Up to and including 25,000 Tk, no report" gives 25000 as the most without one. "From 25,000 Tk, a report" gives
+  24999, because 25,000 itself needs it. "Always" gives 0.
 - Night desk: the hours in which a request must name the channel NIGHT."""
 
 
