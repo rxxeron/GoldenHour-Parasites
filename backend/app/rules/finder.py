@@ -6,7 +6,8 @@ from datetime import date, datetime
 import asyncpg
 from pydantic import BaseModel
 
-from app.llm.client import Llm, LlmUnavailable, Purpose
+from app.llm.client import LLM, LLMError
+from app.llm.costs import CaseRef
 from app.rules.library import FREEZE_RULES, RELEASE_RULES
 from app.rules.model import Evidence, FreezeRule, ReleaseRule, Rule
 
@@ -36,7 +37,7 @@ READ_RULE = (
 
 
 class RuleBook:
-    def __init__(self, db: asyncpg.Pool, llm: Llm):
+    def __init__(self, db: asyncpg.Pool, llm: LLM):
         self._db = db
         self._llm = llm
 
@@ -68,10 +69,8 @@ class RuleBook:
     async def _read(self, run_key: int, bank: str, document: dict, before: FreezeRule) -> FreezeRule:
         in_force = {"document": document["id"], "in_force_from": date.fromisoformat(document["effective"])}
         try:
-            new = await self._llm.read(
-                ChangedRule, READ_RULE, document["body"] or "", Purpose("read a changed rule", run_key)
-            )
-        except LlmUnavailable:
+            new = await self._llm.ask("READ_RULE", CaseRef(run_key), ChangedRule, READ_RULE, document["body"])
+        except LLMError:
             # Ask for more proof than before rather than less: a bank doesn't refuse extra evidence.
             strict = before.evidence | {Evidence.TRACE, Evidence.ACCOUNT_CHECK, Evidence.STATEMENT}
             return before.model_copy(update={**in_force, "evidence": frozenset(strict)})

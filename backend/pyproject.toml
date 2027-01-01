@@ -7,8 +7,7 @@ dependencies = [
     "asyncpg>=0.30",
     "fastapi>=0.115",
     "httpx>=0.28",
-    "pillow>=11",
-    "pypdfium2>=4",
+    "pypdf>=6",
     "python-dotenv>=1.0",
     "uvicorn>=0.34",
 ]
@@ -27,3 +26,6 @@ line-length = 120
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+"app/cases/replies.py" = ["E501"]  # Whole sentences in three languages

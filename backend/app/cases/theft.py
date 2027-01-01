@@ -15,6 +15,9 @@ from app.cases.tracing import Holding, Trail, follow
 from app.cases.understand import TRANSFER_ID
 from app.engine.city import CityError
 from app.engine.ledger import CASH, Account, Entry, Transfer
+from app.llm.client import LLMError
+from app.llm.messages import MessageFacts
+from app.llm.pdfs import read_pdf
 from app.rules.library import ORDINARY_ACTIVITY
 from app.rules.model import Evidence, FreezeRule
 
@@ -67,10 +70,12 @@ class TheftCase:
         self._case = case
         self._picture = Picture()
         self._freezing: dict[str, asyncio.Task[None]] = {}
+        self._watching: dict[str, asyncio.Task[dict]] = {}
         self._proof: dict[str, asyncio.Task[Answer | None]] = {}
         self._police_report_id: str | None = None
         self._advice: float | None = None
         self._victim_message = ""
+        self._facts: MessageFacts  # What the victim wrote, or the first caller
 
     async def work(self) -> None:
         try:
@@ -84,7 +89,7 @@ class TheftCase:
             await self._recover(stolen)
             await self._close(stolen)
         finally:
-            for task in (*self._freezing.values(), *self._proof.values()):
+            for task in (*self._freezing.values(), *self._watching.values(), *self._proof.values()):
                 task.cancel()
 
     # Finding the theft
@@ -93,7 +98,7 @@ class TheftCase:
         """Look in the bank's records first. Ask the caller only when those are not enough."""
         while True:
             callers = await self._case.callers()
-            self._victim_message = callers[0].message_id
+            self._victim_message, self._facts = callers[0].message_id, callers[0].facts
             named = {ref for caller in callers for ref in TRANSFER_ID.findall(f"{caller.transfer_ref} {caller.body}")}
             if found := await self._look_for_theft(named, callers):
                 return found
@@ -101,6 +106,8 @@ class TheftCase:
                 *(self._case.ask(info, callers[0].message_id) for info in ("TRANSACTION_ID", "PAYMENT_PROOF"))
             )
             named |= {ref for answer in answers if answer for ref in TRANSFER_ID.findall(answer.text)}
+            files = [file for source in (*callers, *filter(None, answers)) for file in source.files]
+            named |= await self._transfers_in_files(files)
             if found := await self._look_for_theft(named, callers):
                 return found
             if self._case.minutes_left < LOOK_AGAIN:
@@ -111,6 +118,19 @@ class TheftCase:
                 if self._case.minutes_left < LOOK_AGAIN:
                     return []
                 await self._case.something_new(minutes=LOOK_AGAIN)
+
+    async def _transfers_in_files(self, files: list[dict]) -> set[str]:
+        """Transfer ids on receipts and photos. A digit can be misread, so each one is looked up afterwards."""
+        refs: set[str] = set()
+        for file in {file["id"]: file for file in files}.values():
+            try:
+                pdf = await self._case.tools.city.download(self._case.run.run_id, file["url"])
+                facts = await read_pdf(self._case.tools.llm, pdf, self._case.ref)
+            except LLMError:
+                continue
+            await self._case.note("FILE", f"Read {file['id']}", result=facts.summary, evidence=[file["id"]])
+            refs |= {payment.transfer_id for payment in facts.payments if payment.transfer_id}
+        return refs
 
     async def _look_for_theft(self, named: set[str], callers) -> list[Transfer]:
         sources = {account_id: caller for caller in callers for account_id in caller.accounts}
@@ -128,9 +148,9 @@ class TheftCase:
                 continue
             tonight = self._case.now - timedelta(hours=24)
             statement = [entry for entry in await self._case.ledger.statement(account_id) if entry.at > tonight]
-            for entry in pick_stolen(statement, named, caller.understood.get("amount")):
+            for entry in pick_stolen(statement, named, caller.facts.amount):
                 found[entry.ref] = await self._case.ledger.transfer(entry.ref)
-                self._victim_message = caller.message_id
+                self._victim_message, self._facts = caller.message_id, caller.facts
         return sorted(found.values(), key=lambda transfer: transfer.at)
 
     # Proof
@@ -182,7 +202,7 @@ class TheftCase:
             )
         words = " / ".join(caller.body for caller in await case.callers())
         material = f"The caller wrote: {words}\n\nThe bank's records:\n" + "\n".join(records)
-        likelihood = await case.tools.advisor.likelihood_of_theft(material, case.purpose("second opinion"))
+        likelihood = await case.tools.advisor.likelihood_of_theft(material, case.ref)
         if likelihood is not None:
             await case.note(
                 "ADVICE",
@@ -200,6 +220,7 @@ class TheftCase:
             self._picture = await self._look(stolen)
             loose = {account_id for account_id in self._picture.trail.holdings if await self._loose_in(account_id)}
             for account_id in loose:
+                self._watch(account_id)
                 if self._picture.verdict(account_id) is Verdict.CRIMINAL:
                     self._start_freezing(account_id, stolen)
             working = any(not task.done() for task in self._freezing.values())
@@ -207,6 +228,12 @@ class TheftCase:
             if (not working and not waiting) or self._case.minutes_left < LOOK_AGAIN:
                 return
             await self._case.something_new(minutes=LOOK_AGAIN)
+
+    def _watch(self, account_id: str) -> None:
+        """Hear at once when money leaves. Nobody waits for the answer, because each transfer comes as an event."""
+        if account_id not in self._watching:
+            request = {"type": "WATCH_ACCOUNT", "account_id": account_id, "minutes": 30}
+            self._watching[account_id] = asyncio.create_task(self._case.act(f"watch {account_id}", request))
 
     async def _look(self, stolen: list[Transfer]) -> Picture:
         statements: dict[str, list[Entry]] = {}
@@ -222,6 +249,7 @@ class TheftCase:
             return sum(money.amount for money in freezes if money.account_id == account_id and money.since <= at)
 
         picture = Picture(await follow(stolen, statement_of, held))
+        direct = {theft.to_account: theft for theft in stolen}
         for holding in picture.trail.holdings.values():
             account = await self._case.ledger.account(holding.account_id)
             usual = ORDINARY_ACTIVITY[account.bank].get(account.type)
@@ -229,15 +257,18 @@ class TheftCase:
             own = assess(account, statement, holding.refs[0], usual, self._case.now)
             signs = (
                 own.signs
-                + self._signs_from_trail(picture, holding)
+                + self._signs_from_report(direct.get(holding.account_id))
                 + await self._semester_fee(account, statement)
                 + self._sign_from_advice(stolen, holding)
             )
-            assessment = Assessment(account.id, signs)
-            picture.assessments[holding.account_id] = assessment
+            picture.assessments[account.id] = Assessment(account.id, signs)
+        for account_id, holding in picture.trail.holdings.items():  # Now see what the accounts say about each other
+            own = picture.assessments[account_id]
+            assessment = Assessment(account_id, own.signs + self._signs_from_trail(picture, holding))
+            picture.assessments[account_id] = assessment
             await self._case.note(
                 "ASSESS",
-                f"Checked {holding.account_id} ({account.type.lower()}, {account.bank}), which got stolen money",
+                f"Checked {account_id} at {holding.bank}, which got stolen money",
                 result=f"{assessment.verdict} (score {assessment.score})",
                 reason=assessment.reasons,
                 evidence=[*holding.refs, holding.account_id],
@@ -247,12 +278,29 @@ class TheftCase:
         return picture
 
     def _signs_from_trail(self, picture: Picture, holding: Holding) -> tuple[Sign, ...]:
-        """Money that comes straight on from a criminal account makes the next one more likely to be theirs."""
+        """What the other accounts in the same theft say about this one."""
         brought = next(move for move in picture.trail.movements if move.ref == holding.refs[0])
-        before = picture.assessments.get(brought.from_account)
-        if before and before.verdict is Verdict.CRIMINAL:
-            return (Sign(1, f"the money came straight on from {before.account_id}"),)
+        criminal = {a.account_id for a in picture.assessments.values() if a.verdict is Verdict.CRIMINAL}
+        if brought.from_account in criminal:
+            return (Sign(1, f"the money came straight on from {brought.from_account}"),)
+        paid_together = {
+            move.to_account for move in picture.trail.movements if move.from_account == brought.from_account
+        }
+        if accomplices := sorted(criminal & paid_together - {holding.account_id}):
+            return (Sign(1, f"the same attack also paid {accomplices[0]}, which looks criminal"),)
         return ()
+
+    def _signs_from_report(self, payment: Transfer | None) -> tuple[Sign, ...]:
+        """Whether the caller's story fits the payment itself."""
+        if payment is None:
+            return ()
+        if self._facts.wants == "UNDO_PAYMENT" or self._facts.how in ("BAD_PURCHASE", "WRONG_ACCOUNT"):
+            return (Sign(-2, "the caller describes a payment they chose to make and now regret"),)
+        if self._facts.how == "NOT_THEM" and payment.memo:
+            return (
+                Sign(-2, f"the payment carries the memo '{payment.memo}', but the caller says they didn't make it"),
+            )
+        return (Sign(1, "the caller's report fits the payment"),)
 
     def _sign_from_advice(self, stolen: list[Transfer], holding: Holding) -> tuple[Sign, ...]:
         """The opinion is about the theft itself, so it counts only for the accounts that the victim's money reached."""
@@ -446,7 +494,7 @@ class TheftCase:
 
     async def _close(self, stolen: list[Transfer]) -> None:
         case, trail = self._case, self._picture.trail
-        language = (await case.callers())[0].understood["language"]
+        language = (await case.callers())[0].facts.language
         total = sum(theft.amount for theft in stolen)
         held = [money for money in await case.held_money() if money.kind == "PERMANENT"]
         saved = min(sum(money.amount for money in held), total)
@@ -479,7 +527,7 @@ class TheftCase:
         caller = (await self._case.callers())[0]
         await self._case.close(
             "REJECTED",
-            replies.NO_TRANSFER_FOUND[caller.understood["language"]],
+            replies.NO_TRANSFER_FOUND[caller.facts.language],
             "No transfer fits the report, and the caller could not name one.",
             list(caller.accounts),
             unsure="Whether money was stolen at all: no transfer fits what the caller wrote",

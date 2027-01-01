@@ -6,7 +6,7 @@ from app.cases import replies
 from app.cases.casefile import Answer, Caller, CaseFile
 from app.cases.suspicion import Assessment, Verdict, assess
 from app.engine.ledger import Account, Entry, Freeze
-from app.llm.client import LlmUnavailable
+from app.llm.client import LLMError
 from app.rules.library import ORDINARY_ACTIVITY
 
 
@@ -28,7 +28,7 @@ class ReleaseCase:
 
     async def work(self) -> None:
         caller = (await self._case.callers())[0]
-        language = caller.understood["language"]
+        language = caller.facts.language
         frozen = await self._frozen_money(caller)
         if not frozen:
             await self._case.close(
@@ -116,11 +116,9 @@ class ReleaseCase:
         )
         material = f"The owner says: {source.text}\n\nThe bank's records: {records}"
         try:
-            check = await self._case.tools.llm.read(
-                StoryCheck, TASK, material, self._case.purpose("compare the owner's story with the records")
-            )
+            check = await self._case.tools.llm.ask("CHECK_STORY", self._case.ref, StoryCheck, TASK, material)
             return check.fits_the_records, check.why.rstrip(".")
-        except LlmUnavailable:
+        except LLMError:
             regular = len(earlier) >= 2
             return regular, f"the payer paid this account {len(earlier)} times before"
 
