@@ -640,7 +640,7 @@ button.pill[aria-pressed="true"] {
 }
 
 .row.officer {
-  grid-template-columns: minmax(0, 1fr) 210px 120px;
+  grid-template-columns: minmax(0, 1fr) 210px 240px;
 }
 
 .row.bank {

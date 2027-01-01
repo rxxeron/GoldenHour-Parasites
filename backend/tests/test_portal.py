@@ -91,6 +91,24 @@ async def test_an_officer_sees_nothing_until_approved_or_while_suspended(app):
     assert (await officer.get("/api/notices")).status_code == 200
 
 
+async def test_an_admin_can_decline_a_sign_up_but_not_an_approved_officer(app):
+    await sign_up(app)
+    stranger = await sign_in(app, OFFICER)
+    admin = await sign_in(app, ADMIN)
+    (waiting,) = (await admin.get("/api/admin/officers")).json()
+    decline = f"/api/admin/officers/{waiting['user_key']}/decline"
+    assert (await stranger.post(decline)).status_code == 403
+    assert (await admin.post(decline)).status_code == 204
+    assert (await admin.get("/api/admin/officers")).json() == []
+    assert (await stranger.get("/api/me")).status_code == 401
+    assert (await admin.post(decline)).status_code == 404
+
+    await approved_officer(app)  # The same address may sign up again
+    (officer,) = (await admin.get("/api/admin/officers")).json()
+    assert (await admin.post(f"/api/admin/officers/{officer['user_key']}/decline")).status_code == 404
+    assert len((await admin.get("/api/admin/officers")).json()) == 1
+
+
 async def test_a_second_officer_of_an_approved_bank_still_needs_approval(app):
     await approved_officer(app)
     second = {**OFFICER, "email": "second@bcb.test"}

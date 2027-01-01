@@ -53,7 +53,7 @@ flowchart TB
 ```
 
 ### Continuous Deployment & Operations
-- **CI/CD (`check-and-deploy.yml`):** Every PR runs `ruff`, `pytest` (**264 automated backend tests across 19 test files**), team-monitor tests, TypeScript check, Vite build, and GitGuardian secret scanning. Merges to `main` advance the `live` branch; the server polls `live` every 20 seconds, builds, health-checks `/version`, and **automatically rolls back** to `.last-good` if unhealthy.
+- **CI/CD (`check-and-deploy.yml`):** Every PR runs `ruff`, `pytest` (**274 automated backend tests across 20 test files**), team-monitor tests, TypeScript check, Vite build, and GitGuardian secret scanning. Merges to `main` advance the `live` branch; the server polls `live` every 20 seconds, builds, health-checks `/version`, and **automatically rolls back** to `.last-good` if unhealthy.
 - **Judging Safety Lock:** Setting `DEPLOY_PAUSED=true` freezes deployments at 4:00 PM while still allowing clean restarts (`docker compose stop backend` / `docker compose start backend`).
 
 ---
@@ -174,7 +174,7 @@ Once an account reaches `CRIMINAL`, `Freezer` ([freezing.py](../backend/app/case
 - **Bounded suspicion advisor:** `Gemini Decision 2` (max ±1 point; never decides alone).
 
 ### Measured Verification Results
-- **Automated Test Suite:** **264 automated tests across 19 test files** (`backend/tests/`), covering event intake, decisions, freezing edge cases, rule changes, officer corrections, floods/rate-limiting, privacy, portal RBAC, multi-bank network scoping, and unseen torture/adversarial scenarios.
+- **Automated Test Suite:** **274 automated tests across 20 test files** (`backend/tests/`), covering event intake, decisions, freezing edge cases, rule changes, officer corrections, floods/rate-limiting, privacy, portal RBAC, multi-bank network scoping, and unseen torture/adversarial scenarios.
 - **Burst Resilience:** **50/50** messages answered right in a 40-second burst (Google refused 24; DeepSeek answered all 24).
 - **Hard Bangla Scan Accuracy:** On 10 difficult Bangla scans, Flash-Lite read 7/10 amounts right and Gemma read 9/10; cross-checking caught **all 4 mistakes**.
 - **LLM Cost:** 46 LLM calls across 2 full local runs (13 cases) totalled **$0.02**.
@@ -212,12 +212,3 @@ Beyond core case handling, the portal adds a **Multi-Bank Network** panel (`BANK
 | **City-record ownership check over mandatory OTP** | Gating every report behind an OTP round-trip (costs precious golden-hour minutes) | Cannot verify third-party consent via OTP if someone reports for another person's account |
 | **Single Lightsail server + single Uvicorn worker** | Multi-node cluster/Kubernetes (distributed locks & extra failure modes) | Single host is a single point of failure while the VM itself is down, mitigated by Docker auto-restart + `events_after` catch-up |
 | **Gemma 4 26B scan cross-check** | Single vision model (silently misread digits on 3/10 hard Bangla scans) | Scanned PDFs currently rely on Google APIs without a non-Google vision fallback |
-
----
-
-## 10. 4-Minute Final Presentation Cheatsheet
-
-- **0:00 – 0:45 | The Problem & Live System (25 pts):** Show the live deployed portal handling the evaluator's new problem right now — open a case, point to the **4-color Money Bar**, **Money Map**, **Decision & AI Flow**, **Multi-Bank Network**, **Linked Cases**, and exact **$0.02** LLM cost.
-- **0:45 – 2:00 | Engineering Decisions (30 pts):** Walk through *"LLM reads, code decides"* → multi-signal scoring (mention payment-note trap, sibling-account cluster, and `NB-C16` semester fee protection) → why we rejected a pure tool-calling LLM agent.
-- **2:00 – 3:15 | Fault Tolerance & Privacy (20 pts):** Explain persist-first `POST /events` (**108.9 req/s** burst, **115.2 req/s** sustained 30s soak, **0 errors** across 5,027 requests), named idempotent City API calls (how we caught a mid-freeze crash recalculation bug), `504` `LIST_REQUESTS` check, Neon's 20-min vs 30-min renewal discovery, multi-provider LLM fallback (50/50 burst), and cross-bank privacy masking + Private Logs.
-- **3:15 – 4:00 | Honest Limits & Value (10 pts):** State 2 honest limits (hand-tuned weights, single-host availability) and show how officers can teach the system safely via bounded **Officer Corrections**.

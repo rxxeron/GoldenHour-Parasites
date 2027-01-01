@@ -90,7 +90,7 @@ export function Banks() {
         <OfficerList
           title="Waiting for approval"
           officers={waiting}
-          onApprove={(officer) => act(`/admin/officers/${officer.user_key}/approve`)}
+          onDecide={(officer, decision) => act(`/admin/officers/${officer.user_key}/${decision}`)}
         />
       )}
 
@@ -130,10 +130,10 @@ export function Banks() {
 interface OfficerListProps {
   title: string;
   officers: Officer[];
-  onApprove?: (officer: Officer) => void;
+  onDecide?: (officer: Officer, decision: "approve" | "decline") => void;
 }
 
-function OfficerList({ title, officers, onApprove }: OfficerListProps) {
+function OfficerList({ title, officers, onDecide }: OfficerListProps) {
   const names = useBankNames();
   return (
     <section className="card stack tight">
@@ -148,14 +148,23 @@ function OfficerList({ title, officers, onApprove }: OfficerListProps) {
               </p>
             </div>
             <strong>{names[officer.bank] ?? officer.bank}</strong>
-            {onApprove ? (
-              <button
-                className="primary compact"
-                aria-label={`Approve ${officer.email}`}
-                onClick={() => onApprove(officer)}
-              >
-                Approve
-              </button>
+            {onDecide ? (
+              <div className="line">
+                <button
+                  className="danger compact"
+                  aria-label={`Decline ${officer.email}`}
+                  onClick={() => onDecide(officer, "decline")}
+                >
+                  Decline
+                </button>
+                <button
+                  className="primary compact"
+                  aria-label={`Approve ${officer.email}`}
+                  onClick={() => onDecide(officer, "approve")}
+                >
+                  Approve
+                </button>
+              </div>
             ) : (
               <Chip tone="good">Approved</Chip>
             )}
