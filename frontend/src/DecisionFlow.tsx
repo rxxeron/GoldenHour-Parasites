@@ -25,7 +25,7 @@ export const AI_TASKS: Record<string, { label: string; role: string }> = {
   SECOND_OPINION: { label: "Estimated theft likelihood", role: "Advisory only" },
 };
 
-export function actorOfStep(kind: string, bankName?: string | null, attachedAi?: FlowAiLike[]): ActorMeta {
+export function actorOfStep(kind: string, attachedAi?: FlowAiLike[]): ActorMeta {
   switch (kind) {
     case "ADVICE": {
       const model = attachedAi?.find((c) => c.task === "SECOND_OPINION")?.model;
@@ -45,7 +45,7 @@ export function actorOfStep(kind: string, bankName?: string | null, attachedAi?:
     case "RELEASE":
       return {
         actor: "bank",
-        who: bankName ? `Bank API · ${bankName}` : "Bank API",
+        who: "Bank API",
         role: kind === "FREEZE" ? "Freeze executed" : "Release executed",
       };
     case "MESSAGE":
@@ -179,7 +179,7 @@ function mergeStepsAndAi(steps: FlowStepLike[], aiCalls: FlowAiLike[], mergeInto
   return [
     ...orderedSteps.map((step): TimelineEntry => {
       const ai = attached.get(step.step_key) ?? [];
-      const meta = actorOfStep(step.kind, step.bank, ai);
+      const meta = actorOfStep(step.kind, ai);
       return {
         id: `step-${step.step_key}`,
         sortAt: Date.parse(step.recorded_at ?? step.at) || 0,
@@ -616,8 +616,7 @@ export function FlowTimeline({
             }
 
             const { step, ai } = entry;
-            const bankName = step.bank ? names[step.bank] ?? step.bank : null;
-            const meta = actorOfStep(step.kind, bankName, ai);
+            const meta = actorOfStep(step.kind, ai);
             return (
               <li key={entry.id} className="flow-item">
                 <div className={`flow-node ${meta.actor}`} aria-hidden="true">

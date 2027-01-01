@@ -162,7 +162,9 @@ export function Activity() {
 
             <article className="kpi-card">
               <span className="kpi-label">
-                {runCaseSpend !== null && selectedRunId ? `AI spend (${selectedRunId} cases)` : "AI spend (all runs)"}
+                {runCaseSpend !== null
+                  ? `AI spend (${selectedRunId || "selected run"} cases)`
+                  : "AI spend (all runs)"}
               </span>
               <strong className="kpi-value">
                 {costs.data ? dollars(runCaseSpend !== null ? runCaseSpend : costs.data.total_cost_usd) : "—"}
