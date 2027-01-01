@@ -1,9 +1,21 @@
-import { useState } from "react";
-import type { CaseDetail, CaseSummary, Freeze, Notice } from "./api";
+import { type FormEvent, useState } from "react";
+import {
+  ApiError,
+  type BankDocument,
+  type CaseDetail,
+  type CaseSummary,
+  del,
+  type Freeze,
+  type LinkedCluster,
+  type Notice,
+  post,
+  put,
+} from "./api";
 import { ListNote } from "./ListNote";
+import { MoneyMap } from "./MoneyMap";
 import { useLoaded } from "./useLoaded";
 
-type Tab = "cases" | "freezes" | "notices";
+type Tab = "cases" | "freezes" | "linked" | "notices" | "documents";
 
 function money(amount: number | null): string {
   return amount === null ? "—" : `${amount.toLocaleString()} Tk`;
@@ -18,7 +30,13 @@ export function BankPortal() {
   const [selectedCase, setSelectedCase] = useState<number | null>(null);
 
   if (selectedCase !== null) {
-    return <CaseView caseKey={selectedCase} onBack={() => setSelectedCase(null)} />;
+    return (
+      <CaseView
+        caseKey={selectedCase}
+        onBack={() => setSelectedCase(null)}
+        onOpenCase={setSelectedCase}
+      />
+    );
   }
 
   return (
@@ -30,13 +48,21 @@ export function BankPortal() {
         <button className={tab === "freezes" ? "main-action" : ""} onClick={() => setTab("freezes")}>
           Freezes
         </button>
+        <button className={tab === "linked" ? "main-action" : ""} onClick={() => setTab("linked")}>
+          Linked cases
+        </button>
         <button className={tab === "notices" ? "main-action" : ""} onClick={() => setTab("notices")}>
           Notices
+        </button>
+        <button className={tab === "documents" ? "main-action" : ""} onClick={() => setTab("documents")}>
+          Documents
         </button>
       </nav>
       {tab === "cases" && <CasesTab onOpen={setSelectedCase} />}
       {tab === "freezes" && <FreezesTab onOpenCase={setSelectedCase} />}
+      {tab === "linked" && <LinkedCasesTab onOpenCase={setSelectedCase} />}
       {tab === "notices" && <NoticesTab />}
+      {tab === "documents" && <DocumentsTab />}
     </main>
   );
 }
@@ -106,21 +132,44 @@ function FreezesTab({ onOpenCase }: { onOpenCase: (caseKey: number) => void }) {
   );
 }
 
-function NoticesTab() {
-  const notices = useLoaded<Notice[]>("/notices");
+function LinkedCasesTab({ onOpenCase }: { onOpenCase: (caseKey: number) => void }) {
+  const clusters = useLoaded<LinkedCluster[]>("/linked-cases");
   return (
     <section className="card">
-      <h1>Notices</h1>
-      <p>We use these to answer your customers' questions. They never allow a freeze.</p>
-      <ListNote list={notices} empty="Your bank has no notices now." />
+      <h1>Linked cases</h1>
+      <p>Victims in the same run whose stolen money reached the same criminal account. Never links through CASH or honest accounts.</p>
+      <ListNote list={clusters} empty="No linked cases found yet." />
       <ul className="rows">
-        {notices.data?.map((notice) => (
-          <li key={notice.notice_key}>
-            <div className="grow">
-              <strong>{notice.title}</strong>
-              <p>{notice.body}</p>
+        {clusters.data?.map((cluster) => (
+          <li key={`${cluster.run_id}-${cluster.account_id}`} className="step-row">
+            <div className="grow stack">
+              <div className="inline-meta">
+                <strong>Shared criminal account: {cluster.account_id}</strong>
+                <span className="tag">{cluster.bank}</span>
+                <small>{cluster.run_id}</small>
+                <span className="tag URGENT">{cluster.cases.length} cases</span>
+              </div>
+              <ul className="rows">
+                {cluster.cases.map((linked) => (
+                  <li key={linked.case_key}>
+                    <div className="grow">
+                      <div className="inline-meta">
+                        <strong>{linked.case_id}</strong>
+                        <span className="tag">{linked.bank}</span>
+                        <span>Stolen: {money(linked.stolen_amount)}</span>
+                        {linked.outcome && <span className="status">{linked.outcome}</span>}
+                      </div>
+                    </div>
+                    <time dateTime={linked.opened_at}>{when(linked.opened_at)}</time>
+                    {linked.can_open ? (
+                      <button onClick={() => onOpenCase(linked.case_key)}>Open</button>
+                    ) : (
+                      <small>Other bank&apos;s case</small>
+                    )}
+                  </li>
+                ))}
+              </ul>
             </div>
-            <time dateTime={notice.written_at}>{when(notice.written_at)}</time>
           </li>
         ))}
       </ul>
@@ -128,7 +177,166 @@ function NoticesTab() {
   );
 }
 
-function CaseView({ caseKey, onBack }: { caseKey: number; onBack: () => void }) {
+function NoticesTab() {
+  const notices = useLoaded<Notice[]>("/notices");
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [replacing, setReplacing] = useState<Notice | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string>();
+
+  function startReplace(notice: Notice) {
+    setReplacing(notice);
+    setTitle(notice.title);
+    setBody(notice.body);
+    setProblem(undefined);
+  }
+
+  function resetForm() {
+    setReplacing(null);
+    setTitle("");
+    setBody("");
+    setProblem(undefined);
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    setProblem(undefined);
+    try {
+      if (replacing) {
+        await put<Notice>(`/notices/${replacing.notice_key}`, { title, body });
+      } else {
+        await post<Notice>("/notices", { title, body });
+      }
+      resetForm();
+      await notices.reload();
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      setProblem(error.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function remove(noticeKey: number) {
+    setProblem(undefined);
+    try {
+      await del(`/notices/${noticeKey}`);
+      if (replacing?.notice_key === noticeKey) resetForm();
+      await notices.reload();
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      setProblem(error.message);
+    }
+  }
+
+  return (
+    <>
+      <section className="card">
+        <h1>{replacing ? `Replace "${replacing.title}"` : "Add a notice"}</h1>
+        <p>We use these to answer your customers' questions. They never allow a freeze.</p>
+        {problem && (
+          <p className="problem" role="alert">
+            {problem}
+          </p>
+        )}
+        <form className="stack" onSubmit={save}>
+          <label>
+            Title
+            <input
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              maxLength={200}
+              required
+              placeholder="e.g. Friday branch hours"
+            />
+          </label>
+          <label>
+            Notice text
+            <textarea
+              rows={3}
+              value={body}
+              onChange={(event) => setBody(event.target.value)}
+              maxLength={4000}
+              required
+              placeholder="Short factual update for customer questions."
+            />
+          </label>
+          <div className="tabs">
+            <button className="main-action" type="submit" disabled={saving}>
+              {replacing ? "Save replacement" : "Add notice"}
+            </button>
+            {replacing && (
+              <button type="button" onClick={resetForm} disabled={saving}>
+                Cancel
+              </button>
+            )}
+          </div>
+        </form>
+      </section>
+
+      <section className="card">
+        <h2>Current notices</h2>
+        <ListNote list={notices} empty="Your bank has no notices now." />
+        <ul className="rows">
+          {notices.data?.map((notice) => (
+            <li key={notice.notice_key} className="step-row">
+              <div className="grow">
+                <strong>{notice.title}</strong>
+                <p>{notice.body}</p>
+              </div>
+              <time dateTime={notice.written_at}>{when(notice.written_at)}</time>
+              <div className="tabs">
+                <button type="button" onClick={() => startReplace(notice)}>
+                  Replace
+                </button>
+                <button type="button" onClick={() => remove(notice.notice_key)}>
+                  Remove
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </>
+  );
+}
+
+function DocumentsTab() {
+  const docs = useLoaded<BankDocument[]>("/documents");
+  return (
+    <section className="card">
+      <h1>Bank documents</h1>
+      <p>Read-only official bank and city rules. Only these documents can authorize a freeze.</p>
+      <ListNote list={docs} empty="No bank documents have been loaded yet." />
+      <ul className="rows">
+        {docs.data?.map((doc) => (
+          <li key={`${doc.run_id ?? "lib"}-${doc.document_id}`} className="step-row">
+            <div className="grow">
+              <div className="inline-meta">
+                <strong>{doc.document_id}</strong>
+                <span className="tag">{doc.issuer}</span>
+                {doc.run_id && <span className="tag UNSURE">Run {doc.run_id}</span>}
+                <span>{doc.title}</span>
+              </div>
+              <p>
+                Issued: {doc.issued} · Effective: {doc.effective}
+                {doc.replaces ? ` · Replaces: ${doc.replaces}` : ""}
+              </p>
+              <details className="doc-body">
+                <summary>Read document text</summary>
+                <pre>{doc.body}</pre>
+              </details>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function CaseView({ caseKey, onBack, onOpenCase }: { caseKey: number; onBack: () => void; onOpenCase: (key: number) => void }) {
   const detail = useLoaded<CaseDetail>(`/cases/${caseKey}`);
   const item = detail.data;
 
@@ -211,6 +419,40 @@ function CaseView({ caseKey, onBack }: { caseKey: number; onBack: () => void }) 
                       <p>Basis: {freeze.basis}</p>
                     </div>
                     <time dateTime={freeze.since}>{when(freeze.since)}</time>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="card">
+            <h2>Money map</h2>
+            <MoneyMap movements={item.movements} freezes={item.freezes} homeBank={item.bank} />
+          </section>
+
+          <section className="card">
+            <h2>Linked cases</h2>
+            {item.linked_cases.length === 0 ? (
+              <p>No other cases in this run share a criminal account with this case.</p>
+            ) : (
+              <ul className="rows">
+                {item.linked_cases.map((linked) => (
+                  <li key={linked.case_key}>
+                    <div className="grow">
+                      <div className="inline-meta">
+                        <strong>{linked.case_id}</strong>
+                        <span className="tag">{linked.bank}</span>
+                        <span>Stolen: {money(linked.stolen_amount)}</span>
+                        {linked.outcome && <span className="status">{linked.outcome}</span>}
+                      </div>
+                      <p>Shared criminal account: {linked.shared_accounts.join(", ")}</p>
+                    </div>
+                    <time dateTime={linked.opened_at}>{when(linked.opened_at)}</time>
+                    {linked.can_open ? (
+                      <button onClick={() => onOpenCase(linked.case_key)}>Open</button>
+                    ) : (
+                      <small>Other bank&apos;s case</small>
+                    )}
                   </li>
                 ))}
               </ul>
