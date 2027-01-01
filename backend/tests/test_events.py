@@ -112,3 +112,19 @@ async def test_only_the_city_can_send_events(db):
         assert await db.fetchval("select count(*) from events") == 0
         assert (await client.post("/events", json=bank_joined(1), headers=right)).status_code == 200
         assert await db.fetchval("select count(*) from events") == 1
+
+
+async def test_a_start_with_the_speed_as_a_decimal_is_accepted(db):
+    """The city sends 9.0, not 9. Refusing it would start every run late."""
+    app = FastAPI()
+    app.include_router(router)
+    app.state.settings = SimpleNamespace(city_key=KEY)
+    app.state.intake = Intake(db, FakeCity([]), Worker(db, {}), Signals(), CITY)
+    hours = {"starts_at": "2027-01-01T22:50:00+06:00", "ends_at": "2027-01-01T23:55:00+06:00"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://backend.test") as client:
+        right = {"Authorization": f"Bearer {KEY}"}
+        for n, speed, status in ((1, 0.0, 422), (2, 4.5, 422), (3, 9.0, 200)):
+            start = event(n, "RUN_STARTED", **hours, seconds_per_minute=speed)
+            assert (await client.post("/events", json=start, headers=right)).status_code == status
+    run = await db.fetchrow("select status, seconds_per_minute from runs")
+    assert dict(run) == {"status": "RUNNING", "seconds_per_minute": 9}
