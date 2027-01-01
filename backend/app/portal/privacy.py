@@ -29,7 +29,7 @@ class Privacy:
     def step(self, step: dict[str, Any], *, is_home: bool) -> dict[str, Any]:
         if not is_home and step["kind"] in CALLERS_WORDS:
             step["result"] = None
-            if step["kind"] == "MESSAGE":
+            if step["kind"] in ("MESSAGE", "CLOSE"):
                 step["reason"] = None
         for field in ("summary", "result", "reason", "unsure"):
             step[field] = self.hide_accounts(step[field])
