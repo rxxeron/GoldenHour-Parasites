@@ -23,6 +23,97 @@ export interface Officer {
   signed_up_at: string;
 }
 
+export interface BankActivity {
+  bank: string;
+  name: string;
+  open_cases: number;
+  closed_cases: number;
+  urgent_cases: number;
+  active_freezes: number;
+  active_frozen_amount: number;
+  corrections: number;
+}
+
+export interface ActivityStep {
+  step_key: number;
+  run_id: string;
+  case_id: string | null;
+  bank: string | null;
+  at: string;
+  kind: string;
+  summary: string;
+  result: string | null;
+  unsure: string | null;
+}
+
+export interface AdminActivity {
+  banks: BankActivity[];
+  recent_steps: ActivityStep[];
+}
+
+export interface FailedEvent {
+  run_id: string;
+  n: number;
+  kind: string;
+  at: string;
+  attempts: number;
+  handled: boolean;
+  error: string;
+}
+
+export interface FailedLlmCall {
+  call_key: number;
+  run_id: string | null;
+  case_id: string | null;
+  bank: string | null;
+  task: string;
+  model: string;
+  error: string;
+  cost_usd: number;
+  took_ms: number;
+  called_at: string;
+}
+
+export interface AdminFailures {
+  events: FailedEvent[];
+  llm_errors: FailedLlmCall[];
+}
+
+export interface ModelCost {
+  model: string;
+  calls: number;
+  failed_calls: number;
+  input_tokens: number;
+  cached_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+}
+
+export interface CaseCost {
+  case_key: number;
+  run_id: string;
+  case_id: string;
+  bank: string;
+  kind: string;
+  outcome: string | null;
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+}
+
+export interface AdminCosts {
+  total_cost_usd: number;
+  total_calls: number;
+  total_input_tokens: number;
+  total_cached_tokens: number;
+  total_output_tokens: number;
+  unassigned_cost_usd: number;
+  unassigned_calls: number;
+  by_model: ModelCost[];
+  by_case: CaseCost[];
+}
+
 export interface Notice {
   notice_key: number;
   title: string;
