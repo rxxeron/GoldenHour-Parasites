@@ -60,23 +60,34 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     intake = Intake(db, city, worker, signals, settings.city_url)
 
-    async def pick_up_work() -> None:
-        await intake.catch_up_all()
-        await desk.resume()
+    async def start_worker() -> None:
+        try:
+            await intake.catch_up_all()
+            await desk.resume()
+        except Exception:
+            logging.getLogger(__name__).exception("Startup recovery failed")
+        await worker.run()
+
+    async def load_docs() -> None:
+        try:
+            await load_library(db, city, llm)
+        except Exception:
+            logging.getLogger(__name__).exception("Library loading failed")
 
     app.state.settings = settings
     app.state.db = db
     app.state.intake = intake
 
     background = [
-        asyncio.create_task(worker.run()),
-        asyncio.create_task(pick_up_work()),
-        asyncio.create_task(load_library(db, city, llm)),
+        asyncio.create_task(start_worker()),
+        asyncio.create_task(load_docs()),
     ]
     yield
     for task in background:
         task.cancel()
     await asyncio.gather(*background, return_exceptions=True)
+    await intake.stop()
+    await worker.stop()
     await desk.stop()
     await llm.close()
     await advisor.close()

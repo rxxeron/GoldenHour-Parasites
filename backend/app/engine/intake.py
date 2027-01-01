@@ -37,6 +37,12 @@ class Intake:
             self._catching_up[run.run_key] = task
             task.add_done_callback(lambda _: self._catching_up.pop(run.run_key))
 
+    async def stop(self) -> None:
+        tasks = list(self._catching_up.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
     async def catch_up_all(self) -> None:
         """After a restart, fetch what each unfinished run sent while we were away."""
         for run in await store.open_runs(self._db, self._city_url):

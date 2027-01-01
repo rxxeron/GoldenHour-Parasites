@@ -40,13 +40,15 @@ async def save_event(db: asyncpg.Pool, city_url: str, payload: dict) -> tuple[Ru
     async with db.acquire() as connection, connection.transaction():
         # Two events of a new run can arrive together. Only one of them may open the run.
         await connection.execute("select pg_advisory_xact_lock(hashtext($1))", f"{city_url} {run_id}")
-        run_key = await connection.fetchval(
-            "select run_key from runs where city_url = $1 and run_id = $2 order by run_key desc limit 1",
+        latest = await connection.fetchrow(
+            "select run_key, status from runs where city_url = $1 and run_id = $2 order by run_key desc limit 1",
             city_url,
             run_id,
         )
+        run_key = latest["run_key"] if latest else None
+        status = latest["status"] if latest else None
         stored = await connection.fetchval("select payload from events where run_key = $1 and n = $2", run_key, n)
-        if run_key is None or _belongs_to_a_newer_run(stored, payload):
+        if run_key is None or _belongs_to_a_newer_run(status, stored, payload):
             run_key = await _open_run(connection, city_url, run_id)
         saved = await connection.fetchval(
             """insert into events (run_key, n, kind, at, payload) values ($1, $2, $3, $4, $5)
@@ -62,9 +64,11 @@ async def save_event(db: asyncpg.Pool, city_url: str, payload: dict) -> tuple[Ru
     return Run(run_key, run_id), bool(saved)
 
 
-def _belongs_to_a_newer_run(stored: dict | None, payload: dict) -> bool:
-    """A bank's token is for one run only, so another token under a known number means another run."""
-    return payload["kind"] == "BANK_JOINED" and stored is not None and stored.get("token") != payload["token"]
+def _belongs_to_a_newer_run(status: str | None, stored: dict | None, payload: dict) -> bool:
+    """A new bank token or a new start after an ended run means another run reused the same run_id."""
+    if payload["kind"] == "BANK_JOINED" and stored is not None and stored.get("token") != payload["token"]:
+        return True
+    return status == "ENDED" and payload["kind"] in ("BANK_JOINED", "RUN_STARTED")
 
 
 async def _open_run(connection: asyncpg.Connection, city_url: str, run_id: str) -> int:
@@ -133,7 +137,7 @@ async def last_event_before_a_gap(db: asyncpg.Pool, run_key: int) -> tuple[int, 
 async def waiting_events(db: asyncpg.Pool) -> list[Event]:
     rows = await db.fetch(
         """select run_key, run_id, n, kind, payload, attempts from events join runs using (run_key)
-           where handled_at is null and retry_at <= now() order by run_key, n"""
+           where handled_at is null and retry_at <= now() and runs.status <> 'ENDED' order by run_key, n"""
     )
     return [Event(**row) for row in rows]
 

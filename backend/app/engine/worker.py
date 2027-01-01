@@ -34,6 +34,12 @@ class Worker:
     def wake(self) -> None:
         self._wake.set()
 
+    async def stop(self) -> None:
+        tasks = list(self._busy.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
     async def run(self) -> None:
         while True:
             self._wake.clear()

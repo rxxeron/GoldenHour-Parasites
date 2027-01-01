@@ -27,6 +27,7 @@ class Desk:
     def __init__(self, tools: Tools):
         self._tools = tools
         self._work: set[asyncio.Task] = set()
+        self._active_cases: dict[int, asyncio.Task] = {}
 
     async def resume(self) -> None:
         """After a restart, go on with every case that is still open."""
@@ -53,6 +54,8 @@ class Desk:
     async def on_message(self, event: Event) -> None:
         run = await self._running(event.run_key)
         message = event.payload
+        if await self._already_handled(run.run_key, message["id"]):
+            return
         facts = await self._understand(run, message)
         if facts.wants in ("REPORT_THEFT", "UNDO_PAYMENT"):  # Which of the two it is, the records show
             await self._report_theft(run, message, facts)
@@ -245,10 +248,26 @@ class Desk:
             documents=documents,
         )
 
-    def _start(self, case: CaseFile, kind: str) -> None:
-        self._spawn(WORKERS[kind](case).work(), case.id)
+    async def _already_handled(self, run_key: int, message_id: str) -> bool:
+        """True if this message was already filed into a case or replied to before a restart."""
+        return bool(
+            await self._tools.db.fetchval(
+                """select exists(select 1 from messages where run_key = $1 and message_id = $2 and case_key is not null)
+                   or exists(select 1 from steps where run_key = $1 and message_id = $2 and kind = 'REPLY')""",
+                run_key,
+                message_id,
+            )
+        )
 
-    def _spawn(self, work, name: str) -> None:
+    def _start(self, case: CaseFile, kind: str) -> None:
+        existing = self._active_cases.get(case.key)
+        if existing is not None and not existing.done():
+            return
+        task = self._spawn(WORKERS[kind](case).work(), case.id)
+        self._active_cases[case.key] = task
+        task.add_done_callback(lambda _: self._active_cases.pop(case.key, None))
+
+    def _spawn(self, work, name: str) -> asyncio.Task:
         async def watched() -> None:
             try:
                 await work
@@ -258,6 +277,7 @@ class Desk:
         task = asyncio.create_task(watched())
         self._work.add(task)
         task.add_done_callback(self._work.discard)
+        return task
 
     async def _running(self, run_key: int) -> RunningRun:
         run = await store.running_run(self._tools.db, run_key)
