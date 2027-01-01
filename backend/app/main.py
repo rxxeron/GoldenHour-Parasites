@@ -14,6 +14,8 @@ from app.engine.city import City
 from app.engine.intake import Intake
 from app.engine.store import Event
 from app.engine.worker import Worker
+from app.portal.api import router as portal_api
+from app.portal.setup import prepare_portal
 from app.settings import load_settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -24,6 +26,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = load_settings()
     db = await open_pool(settings.database_url)
+    await prepare_portal(db)
     city = City(settings.city_url, settings.city_key)
 
     async def connect_bank(event: Event) -> None:
@@ -35,6 +38,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     worker = Worker(db, {"BANK_JOINED": connect_bank, "MESSAGE": handle_message})
     intake = Intake(db, city, worker, settings.city_url)
     app.state.settings = settings
+    app.state.db = db
     app.state.intake = intake
 
     background = [asyncio.create_task(worker.run()), asyncio.create_task(intake.catch_up_all())]
@@ -48,6 +52,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Golden Hour", lifespan=lifespan)
 app.include_router(event_api)
+app.include_router(portal_api)
 
 
 @app.get("/health")

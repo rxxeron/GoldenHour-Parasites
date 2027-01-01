@@ -14,7 +14,7 @@ You need Docker and [uv](https://docs.astral.sh/uv/).
    ```
 
 2. Open http://localhost:12027 and register the team with the address `http://host.docker.internal:9000/events`.
-3. Copy `.env.example` to `.env` and paste your key into `CITY_KEY`.
+3. Copy `.env.example` to `.env` and paste your key into `CITY_KEY`. For the [portal](../frontend/README.md), choose an `ADMIN_EMAIL` and `ADMIN_PASSWORD` too.
 4. In this folder:
 
    ```
@@ -36,3 +36,6 @@ Tests: `uv run pytest`. They use their own database on the same server.
 | `app/cases` | What we do with a message |
 | `app/records.py` | Saves what we did and why |
 | `app/db/schema.sql` | The shared tables |
+| `app/portal/api.py` | The routes that the front end calls |
+| `app/portal/access.py` | Who may call them |
+| `app/portal/schema.sql` | Accounts, notices and officer corrections |
