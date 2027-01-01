@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AfterValidator, BaseModel, Field
 
-from app.portal import accounts, banks, cases, documents, notices
+from app.portal import accounts, banks, cases, documents, money_map, notices
 from app.portal.access import COOKIE, ActiveOfficer, Database, SignedIn, admin
 
 
@@ -131,6 +131,11 @@ async def get_case(case_key: int, officer: ActiveOfficer, db: Database) -> cases
 @router.get("/freezes")
 async def list_freezes(officer: ActiveOfficer, db: Database) -> list[cases.Freeze]:
     return await cases.list_freezes(db, officer.bank)
+
+
+@router.get("/linked-cases")
+async def list_linked_cases(officer: ActiveOfficer, db: Database) -> list[money_map.LinkedCluster]:
+    return await money_map.list_linked_clusters(db, officer.bank)
 
 
 @admin_router.get("/officers")

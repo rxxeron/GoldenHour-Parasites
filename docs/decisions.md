@@ -105,3 +105,9 @@ Neon's circular says that a temporary freeze lasts 30 minutes. In our test the c
 **Why:** A bank whose customer's account was frozen must be able to audit why we froze it and which document allowed it, without exposing the victim's identity or private messages from the originating bank. Returning 404 to unrelated banks avoids revealing whether a case exists.
 
 **Rejected:** Hiding cross-bank cases from the receiving bank, which would leave officers with unexplained freezes. Sharing the entire case record across banks, which would leak customer IDs and replies across institutions.
+
+## Linked cases and the money map
+
+**Chosen:** Both derive from the shared `movements` table plus each account's latest `ASSESS` verdict in `steps` (and `freezes`). Two cases link only within the same run when stolen money reached a shared non-`CASH` account judged `CRIMINAL` (or frozen) and not judged `HONEST` in either case. On a cross-bank `FREEZE_BANK` view, the money map shows only hops touching that bank and masks the home bank's originating victim account; linked cases from other banks show only case ID, bank, amount and shared criminal account (`can_open: false`).
+
+**Why:** Keeps the rule strictly aligned with the plan (never linking through `CASH` or honest merchants/accounts), avoids cross-run collisions when `R-1` repeats, and preserves bank-to-bank privacy.

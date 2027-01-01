@@ -248,3 +248,68 @@ button.link {
   font: inherit;
   font-size: 0.9rem;
 }
+
+.map-wrap {
+  overflow-x: auto;
+  padding: 0.5rem;
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: 0.375rem;
+}
+
+.money-map {
+  display: block;
+}
+
+.money-map .edge-label {
+  fill: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.map-node rect {
+  fill: #ffffff;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.map-node.CRIMINAL rect {
+  fill: #fdf0ef;
+  stroke: var(--bad);
+  stroke-width: 2;
+}
+
+.map-node.UNSURE rect {
+  fill: #fdf3dc;
+  stroke: var(--wait);
+  stroke-width: 2;
+}
+
+.map-node.HONEST rect {
+  fill: #edf7f1;
+  stroke: var(--good);
+  stroke-width: 1.5;
+}
+
+.map-node.CASH rect {
+  fill: #f0f2f5;
+  stroke: var(--soft-ink);
+  stroke-dasharray: 5 3;
+}
+
+.map-node .node-title {
+  fill: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.map-node .node-sub {
+  fill: var(--soft-ink);
+  font-size: 11px;
+}
+
+.map-node .node-frozen {
+  fill: var(--good);
+  font-size: 11px;
+  font-weight: 600;
+}

@@ -86,6 +86,35 @@ export interface Step {
   unsure: string | null;
 }
 
+export interface Movement {
+  ref: string;
+  at: string;
+  amount: number;
+  from_account: string;
+  to_account: string;
+  to_bank: string;
+  verdict: "CRIMINAL" | "UNSURE" | "HONEST" | null;
+}
+
+export interface LinkedCase {
+  case_key: number;
+  case_id: string;
+  run_id: string;
+  bank: string;
+  stolen_amount: number | null;
+  outcome: string | null;
+  opened_at: string;
+  shared_accounts: string[];
+  can_open: boolean;
+}
+
+export interface LinkedCluster {
+  run_id: string;
+  account_id: string;
+  bank: string;
+  cases: LinkedCase[];
+}
+
 export interface CaseDetail {
   case_key: number;
   run_id: string;
@@ -104,6 +133,8 @@ export interface CaseDetail {
   report_to_bank: string | null;
   freezes: Freeze[];
   steps: Step[];
+  movements: Movement[];
+  linked_cases: LinkedCase[];
 }
 
 /** The message is always a sentence that we can show. `status` is 0 when there was no answer at all. */

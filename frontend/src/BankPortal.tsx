@@ -6,14 +6,16 @@ import {
   type CaseSummary,
   del,
   type Freeze,
+  type LinkedCluster,
   type Notice,
   post,
   put,
 } from "./api";
 import { ListNote } from "./ListNote";
+import { MoneyMap } from "./MoneyMap";
 import { useLoaded } from "./useLoaded";
 
-type Tab = "cases" | "freezes" | "notices" | "documents";
+type Tab = "cases" | "freezes" | "linked" | "notices" | "documents";
 
 function money(amount: number | null): string {
   return amount === null ? "—" : `${amount.toLocaleString()} Tk`;
@@ -28,7 +30,13 @@ export function BankPortal() {
   const [selectedCase, setSelectedCase] = useState<number | null>(null);
 
   if (selectedCase !== null) {
-    return <CaseView caseKey={selectedCase} onBack={() => setSelectedCase(null)} />;
+    return (
+      <CaseView
+        caseKey={selectedCase}
+        onBack={() => setSelectedCase(null)}
+        onOpenCase={setSelectedCase}
+      />
+    );
   }
 
   return (
@@ -40,6 +48,9 @@ export function BankPortal() {
         <button className={tab === "freezes" ? "main-action" : ""} onClick={() => setTab("freezes")}>
           Freezes
         </button>
+        <button className={tab === "linked" ? "main-action" : ""} onClick={() => setTab("linked")}>
+          Linked cases
+        </button>
         <button className={tab === "notices" ? "main-action" : ""} onClick={() => setTab("notices")}>
           Notices
         </button>
@@ -49,6 +60,7 @@ export function BankPortal() {
       </nav>
       {tab === "cases" && <CasesTab onOpen={setSelectedCase} />}
       {tab === "freezes" && <FreezesTab onOpenCase={setSelectedCase} />}
+      {tab === "linked" && <LinkedCasesTab onOpenCase={setSelectedCase} />}
       {tab === "notices" && <NoticesTab />}
       {tab === "documents" && <DocumentsTab />}
     </main>
@@ -113,6 +125,51 @@ function FreezesTab({ onOpenCase }: { onOpenCase: (caseKey: number) => void }) {
             </div>
             <time dateTime={freeze.since}>{when(freeze.since)}</time>
             <button onClick={() => onOpenCase(freeze.case_key)}>View case</button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function LinkedCasesTab({ onOpenCase }: { onOpenCase: (caseKey: number) => void }) {
+  const clusters = useLoaded<LinkedCluster[]>("/linked-cases");
+  return (
+    <section className="card">
+      <h1>Linked cases</h1>
+      <p>Victims in the same run whose stolen money reached the same criminal account. Never links through CASH or honest accounts.</p>
+      <ListNote list={clusters} empty="No linked cases found yet." />
+      <ul className="rows">
+        {clusters.data?.map((cluster) => (
+          <li key={`${cluster.run_id}-${cluster.account_id}`} className="step-row">
+            <div className="grow stack">
+              <div className="inline-meta">
+                <strong>Shared criminal account: {cluster.account_id}</strong>
+                <span className="tag">{cluster.bank}</span>
+                <small>{cluster.run_id}</small>
+                <span className="tag URGENT">{cluster.cases.length} cases</span>
+              </div>
+              <ul className="rows">
+                {cluster.cases.map((linked) => (
+                  <li key={linked.case_key}>
+                    <div className="grow">
+                      <div className="inline-meta">
+                        <strong>{linked.case_id}</strong>
+                        <span className="tag">{linked.bank}</span>
+                        <span>Stolen: {money(linked.stolen_amount)}</span>
+                        {linked.outcome && <span className="status">{linked.outcome}</span>}
+                      </div>
+                    </div>
+                    <time dateTime={linked.opened_at}>{when(linked.opened_at)}</time>
+                    {linked.can_open ? (
+                      <button onClick={() => onOpenCase(linked.case_key)}>Open</button>
+                    ) : (
+                      <small>Other bank&apos;s case</small>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
           </li>
         ))}
       </ul>
@@ -279,7 +336,7 @@ function DocumentsTab() {
   );
 }
 
-function CaseView({ caseKey, onBack }: { caseKey: number; onBack: () => void }) {
+function CaseView({ caseKey, onBack, onOpenCase }: { caseKey: number; onBack: () => void; onOpenCase: (key: number) => void }) {
   const detail = useLoaded<CaseDetail>(`/cases/${caseKey}`);
   const item = detail.data;
 
@@ -362,6 +419,40 @@ function CaseView({ caseKey, onBack }: { caseKey: number; onBack: () => void }) 
                       <p>Basis: {freeze.basis}</p>
                     </div>
                     <time dateTime={freeze.since}>{when(freeze.since)}</time>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="card">
+            <h2>Money map</h2>
+            <MoneyMap movements={item.movements} freezes={item.freezes} homeBank={item.bank} />
+          </section>
+
+          <section className="card">
+            <h2>Linked cases</h2>
+            {item.linked_cases.length === 0 ? (
+              <p>No other cases in this run share a criminal account with this case.</p>
+            ) : (
+              <ul className="rows">
+                {item.linked_cases.map((linked) => (
+                  <li key={linked.case_key}>
+                    <div className="grow">
+                      <div className="inline-meta">
+                        <strong>{linked.case_id}</strong>
+                        <span className="tag">{linked.bank}</span>
+                        <span>Stolen: {money(linked.stolen_amount)}</span>
+                        {linked.outcome && <span className="status">{linked.outcome}</span>}
+                      </div>
+                      <p>Shared criminal account: {linked.shared_accounts.join(", ")}</p>
+                    </div>
+                    <time dateTime={linked.opened_at}>{when(linked.opened_at)}</time>
+                    {linked.can_open ? (
+                      <button onClick={() => onOpenCase(linked.case_key)}>Open</button>
+                    ) : (
+                      <small>Other bank&apos;s case</small>
+                    )}
                   </li>
                 ))}
               </ul>
