@@ -30,6 +30,71 @@ export interface Notice {
   written_at: string;
 }
 
+export interface CaseSummary {
+  case_key: number;
+  run_id: string;
+  case_id: string;
+  bank: string;
+  role: "HOME" | "FREEZE_BANK";
+  kind: string;
+  urgent: boolean;
+  unsure: string | null;
+  stolen_amount: number | null;
+  outcome: string | null;
+  opened_at: string;
+  closed_at: string | null;
+  freeze_count: number;
+  active_freeze_amount: number;
+}
+
+export interface Freeze {
+  freeze_id: string;
+  case_key: number;
+  case_id: string;
+  run_id: string;
+  case_bank: string;
+  bank: string;
+  account_id: string;
+  amount: number;
+  kind: string;
+  status: string;
+  basis: string;
+  since: string;
+  renewed_at: string;
+}
+
+export interface Step {
+  step_key: number;
+  at: string;
+  kind: string;
+  summary: string;
+  result: string | null;
+  reason: string | null;
+  documents: string[];
+  evidence: string[];
+  unsure: string | null;
+}
+
+export interface CaseDetail {
+  case_key: number;
+  run_id: string;
+  case_id: string;
+  bank: string;
+  role: "HOME" | "FREEZE_BANK";
+  kind: string;
+  urgent: boolean;
+  unsure: string | null;
+  stolen_amount: number | null;
+  outcome: string | null;
+  opened_at: string;
+  closed_at: string | null;
+  customer_id: string | null;
+  message_to_caller: string | null;
+  report_to_bank: string | null;
+  freezes: Freeze[];
+  steps: Step[];
+}
+
 /** The message is always a sentence that we can show. `status` is 0 when there was no answer at all. */
 export class ApiError extends Error {
   readonly status: number;

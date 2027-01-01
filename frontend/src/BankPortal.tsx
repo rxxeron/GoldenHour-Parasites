@@ -1,27 +1,249 @@
-import type { Notice } from "./api";
+import { useState } from "react";
+import type { CaseDetail, CaseSummary, Freeze, Notice } from "./api";
 import { ListNote } from "./ListNote";
 import { useLoaded } from "./useLoaded";
 
+type Tab = "cases" | "freezes" | "notices";
+
+function money(amount: number | null): string {
+  return amount === null ? "—" : `${amount.toLocaleString()} Tk`;
+}
+
+function when(iso: string): string {
+  return new Date(iso).toLocaleString();
+}
+
 export function BankPortal() {
-  const notices = useLoaded<Notice[]>("/notices");
+  const [tab, setTab] = useState<Tab>("cases");
+  const [selectedCase, setSelectedCase] = useState<number | null>(null);
+
+  if (selectedCase !== null) {
+    return <CaseView caseKey={selectedCase} onBack={() => setSelectedCase(null)} />;
+  }
+
   return (
     <main>
-      <section className="card">
-        <h1>Notices</h1>
-        <p>We use these to answer your customers' questions. They never allow a freeze.</p>
-        <ListNote list={notices} empty="Your bank has no notices now." />
-        <ul className="rows">
-          {notices.data?.map((notice) => (
-            <li key={notice.notice_key}>
-              <div className="grow">
-                <strong>{notice.title}</strong>
-                <p>{notice.body}</p>
+      <nav className="tabs" aria-label="Portal sections">
+        <button className={tab === "cases" ? "main-action" : ""} onClick={() => setTab("cases")}>
+          Cases
+        </button>
+        <button className={tab === "freezes" ? "main-action" : ""} onClick={() => setTab("freezes")}>
+          Freezes
+        </button>
+        <button className={tab === "notices" ? "main-action" : ""} onClick={() => setTab("notices")}>
+          Notices
+        </button>
+      </nav>
+      {tab === "cases" && <CasesTab onOpen={setSelectedCase} />}
+      {tab === "freezes" && <FreezesTab onOpenCase={setSelectedCase} />}
+      {tab === "notices" && <NoticesTab />}
+    </main>
+  );
+}
+
+function CasesTab({ onOpen }: { onOpen: (caseKey: number) => void }) {
+  const cases = useLoaded<CaseSummary[]>("/cases");
+  return (
+    <section className="card">
+      <h1>Cases</h1>
+      <p>Open, urgent and unsure cases appear first.</p>
+      <ListNote list={cases} empty="Your bank has no cases yet." />
+      <ul className="rows">
+        {cases.data?.map((item) => (
+          <li key={item.case_key}>
+            <div className="grow">
+              <div className="inline-meta">
+                <strong>{item.case_id}</strong>
+                <small>{item.run_id}</small>
+                <span className="tag">{item.kind}</span>
+                {item.urgent && <span className="tag URGENT">Urgent</span>}
+                {item.unsure && <span className="tag UNSURE">Unsure</span>}
+                {item.role === "FREEZE_BANK" && <span className="tag">Cross-bank freeze ({item.bank})</span>}
               </div>
-              <time dateTime={notice.written_at}>{new Date(notice.written_at).toLocaleString()}</time>
-            </li>
-          ))}
-        </ul>
-      </section>
+              <p>
+                Stolen: {money(item.stolen_amount)} · Active frozen here: {money(item.active_freeze_amount)}
+                {item.outcome ? ` · ${item.outcome}` : item.closed_at ? " · Closed" : " · Open"}
+              </p>
+              {item.unsure && <p className="doubt">Doubt: {item.unsure}</p>}
+            </div>
+            <time dateTime={item.opened_at}>{when(item.opened_at)}</time>
+            <button onClick={() => onOpen(item.case_key)}>Open</button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function FreezesTab({ onOpenCase }: { onOpenCase: (caseKey: number) => void }) {
+  const freezes = useLoaded<Freeze[]>("/freezes");
+  return (
+    <section className="card">
+      <h1>Freezes</h1>
+      <p>Active and temporary freezes at your bank appear first.</p>
+      <ListNote list={freezes} empty="Your bank has no freezes yet." />
+      <ul className="rows">
+        {freezes.data?.map((freeze) => (
+          <li key={`${freeze.run_id}-${freeze.freeze_id}`}>
+            <div className="grow">
+              <div className="inline-meta">
+                <strong>{freeze.freeze_id}</strong>
+                <span>{freeze.account_id}</span>
+                <strong>{money(freeze.amount)}</strong>
+                <span className={`tag ${freeze.kind === "TEMPORARY" ? "UNSURE" : ""}`}>{freeze.kind}</span>
+                <span className={`status ${freeze.status === "ACTIVE" ? "APPROVED" : ""}`}>{freeze.status}</span>
+              </div>
+              <p>
+                Case {freeze.case_id} ({freeze.run_id}) · Basis: {freeze.basis}
+              </p>
+            </div>
+            <time dateTime={freeze.since}>{when(freeze.since)}</time>
+            <button onClick={() => onOpenCase(freeze.case_key)}>View case</button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function NoticesTab() {
+  const notices = useLoaded<Notice[]>("/notices");
+  return (
+    <section className="card">
+      <h1>Notices</h1>
+      <p>We use these to answer your customers' questions. They never allow a freeze.</p>
+      <ListNote list={notices} empty="Your bank has no notices now." />
+      <ul className="rows">
+        {notices.data?.map((notice) => (
+          <li key={notice.notice_key}>
+            <div className="grow">
+              <strong>{notice.title}</strong>
+              <p>{notice.body}</p>
+            </div>
+            <time dateTime={notice.written_at}>{when(notice.written_at)}</time>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function CaseView({ caseKey, onBack }: { caseKey: number; onBack: () => void }) {
+  const detail = useLoaded<CaseDetail>(`/cases/${caseKey}`);
+  const item = detail.data;
+
+  return (
+    <main>
+      <div>
+        <button className="link" onClick={onBack}>
+          ← Back to portal
+        </button>
+      </div>
+      {detail.error && (
+        <section className="card">
+          <p className="problem" role="alert">
+            {detail.error.message}
+          </p>
+        </section>
+      )}
+      {!item && !detail.error && (
+        <section className="card">
+          <p>Loading…</p>
+        </section>
+      )}
+      {item && (
+        <>
+          <section className="card">
+            <div className="inline-meta">
+              <h1>
+                Case {item.case_id} ({item.run_id})
+              </h1>
+              <span className="tag">{item.kind}</span>
+              {item.urgent && <span className="tag URGENT">Urgent</span>}
+              {item.unsure && <span className="tag UNSURE">Unsure</span>}
+              {item.role === "FREEZE_BANK" && <span className="tag">Cross-bank freeze ({item.bank})</span>}
+            </div>
+            <p>
+              Stolen: {money(item.stolen_amount)} · Outcome: {item.outcome ?? (item.closed_at ? "Closed" : "Open")} ·
+              Opened: {when(item.opened_at)}
+              {item.closed_at ? ` · Closed: ${when(item.closed_at)}` : ""}
+            </p>
+            {item.unsure && <p className="doubt">Doubt: {item.unsure}</p>}
+            {item.role === "FREEZE_BANK" ? (
+              <p>
+                Opened at {item.bank}. Only your bank's freezes and the investigation steps are shown.
+              </p>
+            ) : (
+              <>
+                {item.customer_id && <p>Customer: {item.customer_id}</p>}
+                {item.message_to_caller && (
+                  <div>
+                    <strong>Message to caller</strong>
+                    <p>{item.message_to_caller}</p>
+                  </div>
+                )}
+                {item.report_to_bank && (
+                  <div>
+                    <strong>Report to bank</strong>
+                    <p>{item.report_to_bank}</p>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+
+          <section className="card">
+            <h2>Freezes at your bank</h2>
+            {item.freezes.length === 0 ? (
+              <p>No freezes at your bank for this case.</p>
+            ) : (
+              <ul className="rows">
+                {item.freezes.map((freeze) => (
+                  <li key={freeze.freeze_id}>
+                    <div className="grow">
+                      <div className="inline-meta">
+                        <strong>{freeze.freeze_id}</strong>
+                        <span>{freeze.account_id}</span>
+                        <strong>{money(freeze.amount)}</strong>
+                        <span className={`tag ${freeze.kind === "TEMPORARY" ? "UNSURE" : ""}`}>{freeze.kind}</span>
+                        <span className="status">{freeze.status}</span>
+                      </div>
+                      <p>Basis: {freeze.basis}</p>
+                    </div>
+                    <time dateTime={freeze.since}>{when(freeze.since)}</time>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="card">
+            <h2>Steps</h2>
+            {item.steps.length === 0 ? (
+              <p>No steps recorded yet.</p>
+            ) : (
+              <ul className="rows">
+                {item.steps.map((step) => (
+                  <li key={step.step_key} className="step-row">
+                    <div className="grow">
+                      <div className="inline-meta">
+                        <span className="tag">{step.kind}</span>
+                        <strong>{step.summary}</strong>
+                        {step.result && <span className="status">{step.result}</span>}
+                      </div>
+                      {step.reason && <p>Reason: {step.reason}</p>}
+                      {step.documents.length > 0 && <p>Documents: {step.documents.join(", ")}</p>}
+                      {step.evidence.length > 0 && <p>Evidence: {step.evidence.join(" · ")}</p>}
+                      {step.unsure && <p className="doubt">Doubt: {step.unsure}</p>}
+                    </div>
+                    <time dateTime={step.at}>{when(step.at)}</time>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </>
+      )}
     </main>
   );
 }
