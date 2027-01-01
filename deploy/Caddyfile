@@ -1,3 +1,14 @@
+{
+	servers {
+		# Someone who sends very slowly can't keep a connection for long
+		timeouts {
+			read_header 10s
+			read_body 20s
+			idle 2m
+		}
+	}
+}
+
 # Caddy gets the HTTPS certificate for SITE by itself.
 {$SITE} {
 	# Every request, accepted or not: time, address, headers, status, size and how long it took.
@@ -16,6 +27,10 @@
 	}
 	@backend path /events /health /api/*
 	handle @backend {
+		# Files come by link, so no honest request is this large
+		request_body {
+			max_size 2MB
+		}
 		reverse_proxy backend:9000 {
 			# While the backend restarts, hold a request for a moment instead of failing it
 			lb_try_duration 4s
