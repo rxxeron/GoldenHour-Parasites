@@ -6,7 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AfterValidator, BaseModel, Field
 
 from app.portal import accounts, banks, cases, corrections, documents, money_map, notices
+from app.portal import admin as admin_metrics
 from app.portal.access import COOKIE, ActiveOfficer, Database, SignedIn, admin
+from app.portal.floods import not_a_flood
 
 
 def _plain_email(email: str) -> str:
@@ -53,7 +55,7 @@ async def list_bank_names(db: Database) -> dict[str, str]:
     return await banks.bank_names(db)
 
 
-@router.post("/sign-up", status_code=201)
+@router.post("/sign-up", status_code=201, dependencies=[Depends(not_a_flood)])
 async def sign_up(form: SignUp, db: Database) -> None:
     if form.bank not in await banks.bank_names(db):
         raise HTTPException(422, "There is no such bank.")
@@ -61,7 +63,7 @@ async def sign_up(form: SignUp, db: Database) -> None:
         raise HTTPException(409, "This email already has an account.")
 
 
-@router.post("/sign-in", status_code=204)
+@router.post("/sign-in", status_code=204, dependencies=[Depends(not_a_flood)])
 async def sign_in(form: SignIn, db: Database, request: Request, response: Response) -> None:
     token = await accounts.open_session(db, form.email, form.password)
     if token is None:
@@ -185,6 +187,21 @@ async def suspend_bank(bank: str, db: Database) -> None:
 async def restore_bank(bank: str, db: Database) -> None:
     if not await banks.set_suspended(db, bank, False):
         raise HTTPException(404, "There is no such bank.")
+
+
+@admin_router.get("/activity")
+async def get_activity(db: Database) -> admin_metrics.AdminActivity:
+    return await admin_metrics.get_activity(db)
+
+
+@admin_router.get("/failures")
+async def get_failures(db: Database) -> admin_metrics.AdminFailures:
+    return await admin_metrics.get_failures(db)
+
+
+@admin_router.get("/costs")
+async def get_costs(db: Database) -> admin_metrics.AdminCosts:
+    return await admin_metrics.get_costs(db)
 
 
 router.include_router(admin_router)  # Last, because it copies the routes that exist by now
