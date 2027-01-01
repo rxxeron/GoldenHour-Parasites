@@ -1,10 +1,21 @@
 """The event API: the one route that the city calls."""
 
 import secrets
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+
+def _strip_nul(value: Any) -> Any:
+    """Postgres text/jsonb rejects NUL bytes; strip them so malformed inputs never 500."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, list):
+        return [_strip_nul(item) for item in value]
+    if isinstance(value, dict):
+        return {_strip_nul(k): _strip_nul(v) for k, v in value.items()}
+    return value
 
 
 class CityEvent(BaseModel):
@@ -12,10 +23,10 @@ class CityEvent(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    run_id: str
-    n: int
-    kind: str
-    at: str
+    run_id: str = Field(min_length=1, max_length=200)
+    n: int = Field(ge=0, le=2_147_483_647)
+    kind: str = Field(min_length=1, max_length=100)
+    at: str = Field(min_length=1, max_length=100)
 
 
 def from_the_city(request: Request, authorization: Annotated[str, Header()] = "") -> None:
@@ -30,5 +41,5 @@ router = APIRouter()
 @router.post("/events", dependencies=[Depends(from_the_city)])
 async def receive_event(event: CityEvent, request: Request) -> dict[str, bool]:
     if event.kind != "CONNECTION_CHECK":
-        await request.app.state.intake.receive(event.model_dump())
+        await request.app.state.intake.receive(_strip_nul(event.model_dump()))
     return {"received": True}

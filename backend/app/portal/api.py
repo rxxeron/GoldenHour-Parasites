@@ -17,7 +17,11 @@ def _plain_email(email: str) -> str:
     return email.strip().lower()
 
 
-Email = Annotated[str, Field(max_length=200, pattern=r"^\s*[^@\s]+@[^@\s]+\s*$"), AfterValidator(_plain_email)]
+Email = Annotated[
+    str,
+    Field(max_length=200, pattern=r"^\s*[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\s*$"),
+    AfterValidator(_plain_email),
+]
 
 
 class SignIn(BaseModel):
