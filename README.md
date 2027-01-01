@@ -84,5 +84,5 @@ On restart, the backend reloads unfinished cases from Postgres, replays idempote
 
 - **Linked cases:** Cases within the same run whose stolen funds reach a shared non-`CASH` criminal/frozen account (never an honest account) are linked automatically. Sign in as an approved bank officer and open **Linked** in the top bar or the **Linked cases** panel inside a case.
 - **Money map:** Every theft case renders a **Where the money went** hop-by-hop flow diagram with amounts, freeze status, and cross-bank account redaction.
-- **Officer corrections:** Bank officers can record a correction on any assessment step under **What we did, step by step** and review all bank corrections under **Corrections**. Matching later cases apply the correction as a bounded advisory signal (never overriding strong evidence).
+- **Officer corrections:** Bank officers can record a correction on any assessment step under **Decision & AI flow** and review all bank corrections under **Corrections**. Matching later cases apply the correction as a bounded advisory signal (never overriding strong evidence).
 - **Private logs:** Backend log output strips phone numbers (`+880`, spaces/dashes, Bangla digits, invisible characters) before writing, validation errors never echo submitted inputs, and Postgres runs with `log_error_verbosity=terse`.
