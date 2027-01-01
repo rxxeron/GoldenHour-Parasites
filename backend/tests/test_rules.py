@@ -105,10 +105,10 @@ async def test_a_change_counts_only_in_its_own_run(open_book, runs):
 
 
 async def test_the_model_sees_the_old_rule_with_the_new_document(open_book, runs):
-    llm = FakeLlm(reading("BC-M04", approval_needed_above_taka=60_000))
+    llm = FakeLlm(reading("BC-M04", most_taka_without_approval=60_000))
     new = document("BC-M05", "BCB", "Approval is needed above 60,000 Tk.")
     await (await open_book(llm)).change(runs[0], change("BCB", "BC-M04", new))
-    assert '"approval_needed_above_taka": 100000' in llm.material[0]
+    assert '"most_taka_without_approval": 100000' in llm.material[0]
     assert "Approval is needed above 60,000 Tk." in llm.material[0]
 
 

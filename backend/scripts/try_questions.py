@@ -6,15 +6,13 @@ Start the backend once before, so that the bank documents are in the database.
 """
 
 import asyncio
-import os
 from datetime import datetime
-
-from dotenv import load_dotenv
 
 from app.db.pool import open_pool
 from app.llm.client import open_llm
 from app.llm.costs import CaseRef
 from app.rules.questions import answer_question
+from app.settings import load_settings
 
 NOW = datetime.fromisoformat("2027-01-01T23:10:00+06:00")
 QUESTIONS = [  # The bank, the language, the question, and what the documents say
@@ -30,9 +28,9 @@ QUESTIONS = [  # The bank, the language, the question, and what the documents sa
 
 
 async def main() -> None:
-    load_dotenv()
-    db = await open_pool(os.environ["DATABASE_URL"])
-    llm = await open_llm(db, os.environ["GEMINI_API_KEY"])
+    settings = load_settings()
+    db = await open_pool(settings.database_url)
+    llm = await open_llm(db, settings.gemini_key, spare=settings.spare_model)  # The same models as the service
     for bank, language, question, expected in QUESTIONS:
         answer = await answer_question(db, llm, bank, question, language=language, now=NOW, case=CaseRef())
         print(f"\n{bank}: {question}\n  Documents: {expected}")
