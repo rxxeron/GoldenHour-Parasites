@@ -1,6 +1,7 @@
 import type { Freeze } from "../api";
 import { Chip } from "../Chip";
 import { ListNote } from "../ListNote";
+import { LiveBadge } from "../LiveBadge";
 import { LIVE, useLoaded } from "../useLoaded";
 import { clock, sentence, taka, type Tone } from "../words";
 
@@ -14,7 +15,10 @@ export function Freezes() {
   const forNow = held.filter((freeze) => freeze.kind === "TEMPORARY");
   return (
     <>
-      {held.length > 0 && <h1 className="number">{taka(sum(held))} is frozen in your accounts</h1>}
+      <div className="toolbar">
+        {held.length > 0 ? <h1 className="number">{taka(sum(held))} is frozen in your accounts</h1> : <h1>Freezes</h1>}
+        <LiveBadge updatedAt={freezes.updatedAt} onRefresh={() => void freezes.reload()} />
+      </div>
       {forNow.length > 0 && (
         <section className="panel red">
           <h2>{taka(sum(forNow))} is frozen only for now</h2>
@@ -31,7 +35,7 @@ export function Freezes() {
 function FreezeList({ title, freezes }: { title: string; freezes: Freeze[] }) {
   if (freezes.length === 0) return null;
   return (
-    <section className="stack tight">
+    <section className="card stack tight">
       <h2>{title}</h2>
       <ul className="rows">
         {freezes.map((freeze) => (

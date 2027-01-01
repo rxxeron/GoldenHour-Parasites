@@ -28,7 +28,7 @@ export function Notices() {
         <p className="soft">We use these to answer your customers' questions. They never allow a freeze.</p>
       </header>
       <div className="columns">
-        <section className="stack tight">
+        <section className="card stack tight">
           <h2>In use now</h2>
           {problem && (
             <p className="problem" role="alert">

@@ -52,7 +52,13 @@ export function App() {
   return (
     <BankNames value={names}>
       <header className="top-bar">
-        <strong className="wordmark">Golden Hour</strong>
+        <a className="wordmark" href={me.role === "ADMIN" ? "#/activity" : "#/cases"}>
+          <svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true">
+            <circle cx="16" cy="16" r="13.5" fill="none" stroke="currentColor" strokeWidth="3" />
+            <path d="M16 8v8.5l5.5 3.5" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+          </svg>
+          <span>Golden Hour</span>
+        </a>
         {isOpen && (
           <nav aria-label="Pages">
             {Object.keys(pages).map((name) => (
@@ -63,8 +69,12 @@ export function App() {
           </nav>
         )}
         <div className="account">
-          <span title={me.email}>{me.bank_name ?? "Admin"}</span>
-          <button onClick={signOut}>Sign out</button>
+          <span className="account-badge" title={me.email}>
+            {me.bank_name ?? "Admin"}
+          </span>
+          <button className="compact" onClick={signOut}>
+            Sign out
+          </button>
         </div>
       </header>
       <main>

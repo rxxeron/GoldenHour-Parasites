@@ -1,5 +1,6 @@
 import type { LinkedCase, LinkedCluster } from "../api";
 import { ListNote } from "../ListNote";
+import { LiveBadge } from "../LiveBadge";
 import { LIVE, useLoaded } from "../useLoaded";
 import { capital, count, taka, useBankNames } from "../words";
 
@@ -7,15 +8,18 @@ export function LinkedCases() {
   const clusters = useLoaded<LinkedCluster[]>("/linked-cases", LIVE);
   return (
     <>
-      <header className="stack tight">
-        <h1>Linked cases</h1>
-        <p className="soft">
-          Victims whose stolen money reached the same criminal account. Cash and honest accounts never link anyone.
-        </p>
-      </header>
+      <div className="toolbar">
+        <header className="stack tight">
+          <h1>Linked cases</h1>
+          <p className="soft">
+            Victims whose stolen money reached the same criminal account. Cash and honest accounts never link anyone.
+          </p>
+        </header>
+        <LiveBadge updatedAt={clusters.updatedAt} onRefresh={() => void clusters.reload()} />
+      </div>
       <ListNote list={clusters} empty="No cases are linked yet." />
       {clusters.data?.map((cluster, index) => (
-        <section key={index} className="stack tight">
+        <section key={index} className="card stack tight">
           <h2>
             {capital(cluster.account_id)} got money from {count(cluster.cases.length, "victim")}
           </h2>

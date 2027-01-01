@@ -5,6 +5,7 @@ import { ApiError, get } from "./api";
 export interface Loaded<T> {
   data?: T;
   error?: ApiError;
+  updatedAt?: Date;
   reload: () => Promise<void>;
 }
 
@@ -15,6 +16,7 @@ export const LIVE = 5_000;
 export function useLoaded<T>(path: string, every?: number): Loaded<T> {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<ApiError>();
+  const [updatedAt, setUpdatedAt] = useState<Date>();
   const requestId = useRef(0);
 
   const reload = useCallback(async () => {
@@ -24,6 +26,7 @@ export function useLoaded<T>(path: string, every?: number): Loaded<T> {
       if (id !== requestId.current) return;
       setData(next);
       setError(undefined);
+      setUpdatedAt(new Date());
     } catch (problem) {
       if (!(problem instanceof ApiError)) throw problem;
       if (id !== requestId.current) return;
@@ -34,6 +37,7 @@ export function useLoaded<T>(path: string, every?: number): Loaded<T> {
   useEffect(() => {
     setData(undefined);
     setError(undefined);
+    setUpdatedAt(undefined);
     let stopped = false;
     let timer: number | undefined;
 
@@ -45,6 +49,7 @@ export function useLoaded<T>(path: string, every?: number): Loaded<T> {
         if (!stopped && id === requestId.current) {
           setData(next);
           setError(undefined);
+          setUpdatedAt(new Date());
         }
       } catch (problem) {
         if (!(problem instanceof ApiError)) throw problem;
@@ -69,5 +74,5 @@ export function useLoaded<T>(path: string, every?: number): Loaded<T> {
     };
   }, [path, every]);
 
-  return { data, error, reload };
+  return { data, error, updatedAt, reload };
 }
