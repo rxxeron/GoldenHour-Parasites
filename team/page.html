@@ -14,22 +14,26 @@ h1{font-size:20px;margin:0 auto 0 0}h2{font-size:16px;margin:0 0 4px}section{bac
 .scroll{overflow:auto;max-height:420px}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th,td{text-align:left;padding:6px 10px 6px 0;border-bottom:1px solid var(--line);vertical-align:top}th{position:sticky;top:0;background:var(--card);font-weight:600;font-size:13px;color:var(--soft)}
 td.n,th.n{text-align:right}button,select,input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
-button{cursor:pointer}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--link);outline-offset:1px}td button{padding:2px 8px;color:var(--link)}
+button{cursor:pointer}a{color:var(--link)}.controls h2{margin:0}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--link);outline-offset:1px}td button{padding:2px 8px;color:var(--link)}
 .mark::before{display:inline-block;width:1.2em;font-weight:700}.ok::before{content:"✓";color:var(--good)}.look::before{content:"!";color:var(--warn)}.fail::before{content:"✕";color:var(--bad)}.none::before{content:"–";color:var(--soft)}
 #log{font:13px/1.5 ui-monospace,Consolas,monospace;height:420px;overflow:auto;border-top:1px solid var(--line);margin-top:10px}#log div{padding:2px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
-#log time{color:var(--soft);margin-right:8px}#log b{display:inline-block;min-width:64px}.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px}
+#log time{color:var(--soft);margin-right:8px}#log b{display:inline-block;min-width:104px}.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px}
 dialog{width:min(900px,94vw);max-height:88vh;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);padding:20px}dialog li{margin-bottom:12px}dialog p{margin:2px 0;overflow-wrap:anywhere}
 @media(max-width:600px){.tile b{font-size:22px}}
 </style>
 </head>
 <body>
 <header><h1>Golden Hour team</h1><span id="state" class="mark none" role="status">Connecting</span>
-<label>Show the last <select id="minutes"><option value="15">15 minutes</option><option value="60" selected>hour</option><option value="360">6 hours</option><option value="1440">day</option><option value="10080">week</option></select></label></header>
+<label>Show the last <select id="minutes"><option value="15">15 minutes</option><option value="60" selected>hour</option><option value="360">6 hours</option><option value="1440">day</option><option value="10080">week</option><option value="5256000">everything</option></select></label></header>
 <main>
+<section><div class="controls"><h2>Run</h2><select id="run" aria-label="Which run"></select><span id="run-state" class="mark none"></span><a id="snapshot" hidden>Download its snapshot</a></div>
+<p class="soft" id="run-about"></p><div class="scroll"><table id="run-checks"></table></div>
+<p class="soft">The city never tells us which decision it expected. These are the things that judges can check in our records.</p></section>
 <div id="rates" class="tiles"></div>
-<section><h2>Live log</h2><p class="soft">Every request, AI call and case step, newest first. Times are in Bangladesh.</p>
-<div class="controls"><input id="find" type="search" placeholder="Find an address, country or word" aria-label="Find in the log" size="30">
-<label><input id="checks" type="checkbox"> Show health checks</label><button id="pause" type="button">Pause</button></div><div id="log" tabindex="0" aria-label="Live log"></div></section>
+<section><h2>Log</h2><p class="soft">Every request since the site went online, every AI call and every case step, newest first. Times are in Bangladesh.</p>
+<div class="controls"><select id="category" aria-label="Category"></select><input id="find" type="search" placeholder="Find an address, country or word" aria-label="Find in the log" size="30">
+<label><input id="only-problems" type="checkbox"> Only problems</label><button id="pause" type="button">Pause</button></div><div id="log" tabindex="0" aria-label="Log"></div>
+<div class="controls"><button id="older" type="button" hidden>Show older lines</button><span id="log-state" class="soft"></span></div></section>
 <section><h2>Which AI model does what</h2><p class="soft" id="spent"></p><div class="scroll"><table id="jobs"></table></div></section>
 <section><h2>Cases</h2><p class="soft">Open one to see every step, with its reason and evidence.</p><div class="scroll"><table id="cases"></table></div></section>
 <section><h2>Problems</h2><div class="scroll"><table id="problems"></table></div></section>
