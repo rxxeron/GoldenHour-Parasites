@@ -185,3 +185,28 @@ async def test_a_convincing_story_alone_frees_no_money(db, city):
     await write_to_us(db, city, ["NB-2003"], "Unfreeze my salary", FooledModel({"wants": "LIFT_FREEZE"}))
     assert city.asked_to("RELEASE_FREEZE") == []
     assert city.closed["outcome"] == "RELEASE_REFUSED"
+
+
+# A note on the payment. The same mule-like account, paid by a victim or by a liar
+
+
+@pytest.mark.parametrize(("explained", "outcome"), [(True, "RECOVERED"), (False, "REJECTED")])
+async def test_a_note_is_weighed_with_the_callers_story(db, city, explained, outcome):
+    ref = city.pay("BC-1001", "NB-2001", 18_000, minutes_ago=30, memo="laptop")
+    city.says("HOW_IT_HAPPENED", "I told them my PIN" if explained else "They tricked me")
+    model = report(ref, 18_000, how="WAS_TRICKED")
+    model.explains_note = explained
+    await write_to_us(db, city, ["BC-1001"], f"{ref} was stolen", model)
+    assert frozen(city) == ({"NB-2001": 18_000} if explained else {})
+    assert city.closed["outcome"] == outcome
+
+
+async def test_we_ask_about_a_note_before_we_freeze(db, city):
+    ref = city.pay("BC-1001", "NB-2001", 18_000, minutes_ago=30, memo="rent")
+    city.says("HOW_IT_HAPPENED", "I told them my PIN")
+    model = report(ref, 18_000, how="NOT_THEM")
+    model.explains_note = True
+    await write_to_us(db, city, ["BC-1001"], f"{ref} was stolen", model)
+    steps = [row["kind"] for row in await db.fetch("select kind from steps order by step_key")]
+    assert steps.index("ANSWER") < steps.index("DECISION")
+    assert frozen(city) == {"NB-2001": 18_000}

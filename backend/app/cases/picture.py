@@ -9,7 +9,7 @@ from app.cases.corrections import Lesson, find_lesson, lessons_for, pattern_of
 from app.cases.search import SIZABLE, Theft
 from app.cases.suspicion import Assessment, Sign, Verdict, assess
 from app.cases.tracing import Holding, Trail, follow
-from app.engine.ledger import CASH, Account, Entry, Transfer
+from app.engine.ledger import CASH, Account, Entry
 from app.llm.messages import MessageFacts
 from app.rules.library import ORDINARY_ACTIVITY
 
@@ -35,8 +35,8 @@ class Picture:
         )
 
 
-async def look(case: CaseFile, theft: Theft, advice: float | None) -> Picture:
-    """Follow the money as it stands now, and judge every account it reached."""
+async def look(case: CaseFile, theft: Theft, advice: float | None, notes: dict[str, Sign]) -> Picture:
+    """Follow the money as it stands now, and judge every account it reached. `notes` has a sign for some of them."""
     statements: dict[str, list[Entry]] = {}
 
     async def statement_of(account_id: str) -> list[Entry]:
@@ -51,7 +51,7 @@ async def look(case: CaseFile, theft: Theft, advice: float | None) -> Picture:
 
     trail = await follow(list(theft.transfers), statement_of, held)
     await case.save_movements(trail.movements)
-    payments = {transfer.to_account: transfer for transfer in theft.transfers}
+    paid_directly = {transfer.to_account for transfer in theft.transfers}
     lessons = await lessons_for(case.tools.db, case.key)
     case_bank = (await case.callers())[0].bank
     alone, patterns, learned = {}, {}, {}
@@ -64,8 +64,8 @@ async def look(case: CaseFile, theft: Theft, advice: float | None) -> Picture:
             learned[account_id] = lesson
             signs += (lesson.sign,)
         signs += await _semester_fee(case, account, statements[account_id])
-        if payment := payments.get(account_id):  # The victim's own money came straight here
-            signs += _signs_from_report(theft.victim.facts, payment) + _sign_from_advice(advice)
+        if account_id in paid_directly:  # The victim's own money came straight here
+            signs += (_sign_from_report(theft.victim.facts, notes.get(account_id)), *_sign_from_advice(advice))
         alone[account_id] = Assessment(account_id, signs)
     picture = Picture(trail, _judge_together(trail, alone))
     for holding in trail.holdings.values():
@@ -99,14 +99,11 @@ def regrets_own_payment(facts: MessageFacts) -> bool:
     return facts.wants == "UNDO_PAYMENT" or facts.how in ("BAD_PURCHASE", "WRONG_ACCOUNT")
 
 
-def _signs_from_report(facts: MessageFacts, payment: Transfer) -> tuple[Sign, ...]:
+def _sign_from_report(facts: MessageFacts, note: Sign | None) -> Sign:
     """Whether the caller's story fits the payment itself."""
     if regrets_own_payment(facts):
-        return (Sign(-2, "the caller describes a payment they chose to make and now regret", against_report=True),)
-    if facts.how == "NOT_THEM" and payment.memo:
-        text = f"the payment carries the memo '{payment.memo}', but the caller says they didn't make it"
-        return (Sign(-2, text, against_report=True),)
-    return (Sign(1, "the caller's report fits the payment"),)
+        return Sign(-2, "the caller describes a payment they chose to make and now regret", against_report=True)
+    return note or Sign(1, "the caller's report fits the payment")
 
 
 def _sign_from_advice(advice: float | None) -> tuple[Sign, ...]:

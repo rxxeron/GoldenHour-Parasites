@@ -35,8 +35,7 @@ def test_privacy_hides_other_bank_accounts_but_keeps_own_and_document_ids():
     text = "Moved from BC-1029 to NB-4471 at NEON and DW-0090, under BC-M04 and NB-C14."
     masked = privacy.hide_accounts(text)
     assert masked == (
-        "Moved from BC-1029 to an account at Neon Bank and an account at Doel Wallet, "
-        "under BC-M04 and NB-C14."
+        "Moved from BC-1029 to an account at Neon Bank and an account at Doel Wallet, under BC-M04 and NB-C14."
     )
     assert privacy.hide_accounts(None) is None
 
@@ -233,12 +232,33 @@ async def test_ledger_caches_transfers_and_reads_connected_and_unconnected_state
 
     # Connected bank statement (newest first from API -> oldest first from Ledger)
     fake_city.transfers_of.return_value = [
-        {"ref": "TX-3", "at": (T0 + timedelta(minutes=5)).isoformat(), "dir": "OUT", "amount": 5000,
-         "memo": "atm", "other": CASH, "other_bank": CASH},
-        {"ref": "TX-2", "at": (T0 + timedelta(minutes=3)).isoformat(), "dir": "OUT", "amount": 1000,
-         "memo": "again", "other": "NB-1", "other_bank": "NEON"},
-        {"ref": "TX-1", "at": T0.isoformat(), "dir": "OUT", "amount": 50000,
-         "memo": "first", "other": "NB-1", "other_bank": "NEON"},
+        {
+            "ref": "TX-3",
+            "at": (T0 + timedelta(minutes=5)).isoformat(),
+            "dir": "OUT",
+            "amount": 5000,
+            "memo": "atm",
+            "other": CASH,
+            "other_bank": CASH,
+        },
+        {
+            "ref": "TX-2",
+            "at": (T0 + timedelta(minutes=3)).isoformat(),
+            "dir": "OUT",
+            "amount": 1000,
+            "memo": "again",
+            "other": "NB-1",
+            "other_bank": "NEON",
+        },
+        {
+            "ref": "TX-1",
+            "at": T0.isoformat(),
+            "dir": "OUT",
+            "amount": 50000,
+            "memo": "first",
+            "other": "NB-1",
+            "other_bank": "NEON",
+        },
     ]
     entries = await ledger.statement("BC-1")
     assert [(e.ref, e.first_time, e.other) for e in entries] == [
@@ -249,8 +269,7 @@ async def test_ledger_caches_transfers_and_reads_connected_and_unconnected_state
 
     # Unconnected bank statement (uses dealt_before and resolves other account via transfer)
     fake_city.transfers_of.return_value = [
-        {"ref": "TX-1", "at": T0.isoformat(), "dir": "IN", "amount": 50000,
-         "other_bank": "BCB", "dealt_before": False},
+        {"ref": "TX-1", "at": T0.isoformat(), "dir": "IN", "amount": 50000, "other_bank": "BCB", "dealt_before": False},
     ]
     unconnected_entries = await ledger.statement("NB-1")
     assert len(unconnected_entries) == 1
