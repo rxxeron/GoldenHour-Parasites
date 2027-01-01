@@ -13,6 +13,7 @@ from app.cases.desk import Desk
 from app.llm.client import SCHEMA as LLM_TABLES
 from app.llm.client import LLMError
 from app.llm.messages import MessageFacts
+from app.portal.setup import prepare_portal
 from app.rules.finder import open_rule_book
 
 START = datetime.fromisoformat("2027-01-01T22:00:00+06:00")
@@ -212,6 +213,7 @@ async def write_to_us(
 ) -> None:
     """A customer writes, and we work until nothing is left to do. `opinion` is what the decision model thinks."""
     await db.execute(LLM_TABLES)
+    await prepare_portal(db)  # Officer corrections are kept in the portal's tables
     run_key = await db.fetchval(
         """insert into runs (city_url, run_id, status, ends_at, seconds_per_minute)
            values ('city', 'R-1', 'RUNNING', $1, 9) returning run_key""",

@@ -6,8 +6,11 @@ officers' corrections so internal notes and officer emails never cross banks.
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 
 import asyncpg
+
+ShouldBe = Literal["HONEST", "CRIMINAL"]
 
 
 @dataclass(frozen=True)
@@ -16,6 +19,7 @@ class StepCorrection:
     step_key: int
     written_by: str
     why: str
+    should_be: ShouldBe | None
     written_at: datetime
 
 
@@ -31,12 +35,13 @@ class CorrectionSummary:
     written_by: str
     why: str
     written_at: datetime
+    used_in: list[int]  # Cases where it counted, and that this bank may open
 
 
 async def corrections_for_case(db: asyncpg.Pool, case_key: int, bank: str) -> dict[int, list[StepCorrection]]:
     """Corrections written by this bank for steps of this case, grouped by step_key."""
     rows = await db.fetch(
-        """select oc.correction_key, oc.step_key, u.email as written_by, oc.why, oc.written_at
+        """select oc.correction_key, oc.step_key, u.email as written_by, oc.why, oc.should_be, oc.written_at
            from officer_corrections oc
            join steps s on s.step_key = oc.step_key
            join portal_users u on u.user_key = oc.written_by
@@ -60,6 +65,7 @@ async def add_correction(
     case_key: int,
     step_key: int,
     why: str,
+    should_be: ShouldBe | None,
 ) -> StepCorrection | None:
     """None when the step doesn't belong to a case visible to this bank."""
     allowed = await db.fetchval(
@@ -77,15 +83,16 @@ async def add_correction(
     if not allowed:
         return None
     row = await db.fetchrow(
-        """insert into officer_corrections (step_key, bank, written_by, why)
-           values ($1, $2, $3, $4)
+        """insert into officer_corrections (step_key, bank, written_by, why, should_be)
+           values ($1, $2, $3, $4, $5)
            returning correction_key, step_key,
                      (select email from portal_users where user_key = $3) as written_by,
-                     why, written_at""",
+                     why, should_be, written_at""",
         step_key,
         bank,
         user_key,
         why,
+        should_be,
     )
     assert row is not None
     return StepCorrection(**row)
@@ -96,7 +103,12 @@ async def list_corrections(db: asyncpg.Pool, bank: str) -> list[CorrectionSummar
     rows = await db.fetch(
         """select oc.correction_key, c.case_key, c.case_id, r.run_id,
                   s.step_key, s.kind as step_kind, s.summary as step_summary,
-                  u.email as written_by, oc.why, oc.written_at
+                  u.email as written_by, oc.why, oc.written_at,
+                  array(select distinct used.case_key from steps used join cases uc using (case_key)
+                        where used.correction_key = oc.correction_key
+                          and (uc.bank = $1 or exists (
+                              select 1 from freezes f where f.case_key = uc.case_key and f.bank = $1
+                          )) order by used.case_key) as used_in
            from officer_corrections oc
            join steps s on s.step_key = oc.step_key
            join cases c on c.case_key = s.case_key

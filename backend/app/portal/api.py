@@ -45,6 +45,7 @@ class NoticeForm(BaseModel):
 
 class CorrectionForm(BaseModel):
     why: Annotated[str, Field(max_length=2000), AfterValidator(_plain_text)]
+    should_be: corrections.ShouldBe | None = None
 
 
 router = APIRouter(prefix="/api")
@@ -160,7 +161,13 @@ async def add_correction(
     case_key: int, step_key: int, form: CorrectionForm, officer: ActiveOfficer, db: Database
 ) -> corrections.StepCorrection:
     saved = await corrections.add_correction(
-        db, bank=officer.bank, user_key=officer.user_key, case_key=case_key, step_key=step_key, why=form.why
+        db,
+        bank=officer.bank,
+        user_key=officer.user_key,
+        case_key=case_key,
+        step_key=step_key,
+        why=form.why,
+        should_be=form.should_be,
     )
     if saved is None:
         raise HTTPException(404, "There is no such step.")

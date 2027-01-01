@@ -159,6 +159,32 @@ textarea {
   font-weight: 400;
 }
 
+fieldset {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+legend {
+  padding: 0 0 8px;
+  font-weight: 700;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 400;
+}
+
+.choice input {
+  width: 26px;
+  min-height: 26px;
+  accent-color: var(--action);
+}
+
 :focus-visible {
   outline: 4px solid var(--gold);
   outline-offset: 2px;

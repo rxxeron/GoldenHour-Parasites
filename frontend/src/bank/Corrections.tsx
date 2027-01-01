@@ -1,7 +1,7 @@
 import type { CorrectionSummary } from "../api";
 import { ListNote } from "../ListNote";
 import { useLoaded } from "../useLoaded";
-import { clock, day, plain, useBankNames } from "../words";
+import { clock, count, day, plain, useBankNames } from "../words";
 
 export function Corrections() {
   const corrections = useLoaded<CorrectionSummary[]>("/corrections");
@@ -23,6 +23,17 @@ export function Corrections() {
               </a>
               : {plain(item.step_summary, names)}
             </p>
+            {item.used_in.length > 0 && (
+              <p>
+                Counted in {count(item.used_in.length, "later case")}:{" "}
+                {item.used_in.map((caseKey, index) => (
+                  <span key={caseKey}>
+                    {index > 0 && ", "}
+                    <a href={`#/cases/${caseKey}`}>open {item.used_in.length > 1 ? index + 1 : "it"}</a>
+                  </span>
+                ))}
+              </p>
+            )}
             <small>
               {item.written_by}, {day(item.written_at)} at {clock(item.written_at)}
             </small>

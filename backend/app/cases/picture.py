@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from app.cases.casefile import CaseFile
+from app.cases.corrections import Lesson, find_lesson, lessons_for, pattern_of
 from app.cases.search import SIZABLE, Theft
 from app.cases.suspicion import Assessment, Sign, Verdict, assess
 from app.cases.tracing import Holding, Trail, follow
@@ -51,18 +52,25 @@ async def look(case: CaseFile, theft: Theft, advice: float | None, notes: dict[s
     trail = await follow(list(theft.transfers), statement_of, held)
     await case.save_movements(trail.movements)
     paid_directly = {transfer.to_account for transfer in theft.transfers}
-    alone = {}
+    lessons = await lessons_for(case.tools.db, case.key)
+    case_bank = (await case.callers())[0].bank
+    alone, patterns, learned = {}, {}, {}
     for account_id, holding in trail.holdings.items():
         account = await case.ledger.account(account_id)
         usual = ORDINARY_ACTIVITY[account.bank].get(account.type)
         signs = assess(account, statements[account_id], holding.refs[0], usual, case.now).signs
+        patterns[account_id] = pattern_of(account, signs)
+        if lesson := find_lesson(lessons, patterns[account_id], {case_bank, account.bank}):
+            learned[account_id] = lesson
+            signs += (lesson.sign,)
         signs += await _semester_fee(case, account, statements[account_id])
         if account_id in paid_directly:  # The victim's own money came straight here
             signs += (_sign_from_report(theft.victim.facts, notes.get(account_id)), *_sign_from_advice(advice))
         alone[account_id] = Assessment(account_id, signs)
     picture = Picture(trail, _judge_together(trail, alone))
     for holding in trail.holdings.values():
-        await _write_down(case, holding, picture.assessments[holding.account_id])
+        account_id = holding.account_id
+        await _write_down(case, holding, picture.assessments[account_id], patterns[account_id], learned.get(account_id))
     return picture
 
 
@@ -120,7 +128,9 @@ async def _semester_fee(case: CaseFile, account: Account, statement: list[Entry]
     return ()
 
 
-async def _write_down(case: CaseFile, holding: Holding, assessment: Assessment) -> None:
+async def _write_down(
+    case: CaseFile, holding: Holding, assessment: Assessment, pattern: list[str], lesson: Lesson | None
+) -> None:
     await case.note(
         "ASSESS",
         f"Checked {holding.account_id} at {holding.bank}, which got stolen money",
@@ -128,4 +138,6 @@ async def _write_down(case: CaseFile, holding: Holding, assessment: Assessment) 
         reason=assessment.reasons,
         evidence=[*holding.refs, holding.account_id],
         unsure=assessment.reasons if assessment.verdict is Verdict.UNSURE else None,
+        pattern=pattern,
+        correction_key=lesson.correction_key if lesson else None,
     )

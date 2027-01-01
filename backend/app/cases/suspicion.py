@@ -28,6 +28,7 @@ class Sign:
     weight: int  # Above zero points to the crew, below zero to an honest owner
     text: str
     against_report: bool = False  # It speaks against the theft itself, not only for the account
+    name: str | None = None  # Set when the sign describes the account, so that similar accounts can be found
 
 
 @dataclass(frozen=True)
@@ -69,8 +70,12 @@ def assess(
 
 def _dealings_with_payer(payment: Entry) -> list[Sign]:
     if payment.first_time:
-        return [Sign(1, "the payer had never paid this account before")]
-    return [Sign(-3, "the payer and this account have dealt with each other before", against_report=True)]
+        return [Sign(1, "the payer had never paid this account before", name="NEW_PAYER")]
+    return [
+        Sign(
+            -3, "the payer and this account have dealt with each other before", against_report=True, name="KNOWN_PAYER"
+        )
+    ]
 
 
 def _size_of_payment(account: Account, payment: Entry, usual: OrdinaryActivity | None) -> list[Sign]:
@@ -80,6 +85,7 @@ def _size_of_payment(account: Account, payment: Entry, usual: OrdinaryActivity |
                 1,
                 f"{payment.amount:,} Tk at once is more than the {usual.largest_payment:,} Tk "
                 f"that is usual for a {account.type.lower()} account",
+                name="LARGE_PAYMENT",
             )
         ]
     return []
@@ -95,9 +101,10 @@ def _busier_than_usual(account: Account, tonight: list[Entry]) -> list[Sign]:
     signs = []
     if received >= 2 * usual_month:
         weight = 2 if received >= 4 * usual_month else 1
-        signs.append(Sign(weight, f"it received {received:,} Tk tonight, and a usual month is {usual_month:,} Tk"))
+        text = f"it received {received:,} Tk tonight, and a usual month is {usual_month:,} Tk"
+        signs.append(Sign(weight, text, name="BUSIER_THAN_USUAL"))
     if _months_asleep(account) >= 2:
-        signs.append(Sign(1, "it had not been used for months before tonight"))
+        signs.append(Sign(1, "it had not been used for months before tonight", name="WAS_ASLEEP"))
     return signs
 
 
@@ -120,7 +127,7 @@ def _strangers(account: Account, statement: list[Entry], tonight: list[Entry]) -
     new_tonight = from_strangers(tonight)
     earlier = from_strangers(statement) - new_tonight
     if new_tonight >= 3 and new_tonight > earlier / max(len(account.months) - 1, 1):
-        return [Sign(2, f"{new_tonight} people paid it for the first time tonight")]
+        return [Sign(2, f"{new_tonight} people paid it for the first time tonight", name="MANY_STRANGERS")]
     return []
 
 
@@ -130,13 +137,13 @@ def _leaves_at_once(tonight: list[Entry]) -> list[Sign]:
             entry.amount for entry in tonight if not entry.incoming and arrival.at <= entry.at <= arrival.at + SOON
         )
         if left >= 0.8 * arrival.amount:
-            return [Sign(2, "money that arrived tonight left again within the hour")]
+            return [Sign(2, "money that arrived tonight left again within the hour", name="LEFT_AT_ONCE")]
     return []
 
 
 def _sim_change(account: Account, now: datetime) -> list[Sign]:
     if account.sim_changed and now - account.sim_changed < timedelta(days=7):
-        return [Sign(1, "its SIM was changed in the last week")]
+        return [Sign(1, "its SIM was changed in the last week", name="NEW_SIM")]
     return []
 
 
@@ -145,5 +152,6 @@ def _steady_business(account: Account, tonight: list[Entry]) -> list[Sign]:
     past = [month.money_in for month in account.months[1:]]
     received = sum(entry.amount for entry in tonight if entry.incoming)
     if account.type in ("BUSINESS", "AGENT") and len(past) >= 4 and min(past) > 0 and received <= max(past):
-        return [Sign(-3, f"a {account.type.lower()} account with {len(past)} steady months behind it")]
+        text = f"a {account.type.lower()} account with {len(past)} steady months behind it"
+        return [Sign(-3, text, name="STEADY_BUSINESS")]
     return []
