@@ -85,6 +85,15 @@ async def approve_officer(db: asyncpg.Pool, user_key: int) -> bool:
     return bool(approved)
 
 
+async def decline_officer(db: asyncpg.Pool, user_key: int) -> bool:
+    """Forget someone who waits for approval. They may sign up again. Returns False when nobody waits under this key."""
+    declined = await db.fetchval(
+        """delete from portal_users where user_key = $1 and role = 'OFFICER' and approved_at is null returning true""",
+        user_key,
+    )
+    return bool(declined)
+
+
 async def open_session(
     db: asyncpg.Pool, email: str, password: str, *, allow_unknown: bool = True
 ) -> str | None | object:

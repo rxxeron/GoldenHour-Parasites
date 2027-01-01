@@ -267,6 +267,12 @@ async def approve_officer(user_key: Key, db: Database) -> None:
         raise HTTPException(404, "There is no such officer.")
 
 
+@admin_router.post("/officers/{user_key}/decline", status_code=204)
+async def decline_officer(user_key: Key, db: Database) -> None:
+    if not await accounts.decline_officer(db, user_key):
+        raise HTTPException(404, "Nobody with this sign-up is waiting for approval.")
+
+
 @admin_router.get("/banks")
 async def list_banks(db: Database) -> list[banks.Bank]:
     return await banks.list_banks(db)

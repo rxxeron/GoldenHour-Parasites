@@ -102,7 +102,7 @@ Neon's circular says that a temporary freeze lasts 30 minutes. In our test the c
 
 ## We approve each officer, not only the bank
 
-**Chosen:** The admin approves every person who signs up. A second officer of an approved bank waits too.
+**Chosen:** The admin approves or declines every person who signs up. A second officer of an approved bank waits too. Declining removes the sign-up, and an approved officer can't be declined by accident.
 
 **Rejected:** Approving a bank once. Then anyone could pick that bank in the sign-up form and read its cases.
 
