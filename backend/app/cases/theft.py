@@ -6,7 +6,7 @@ from collections.abc import Coroutine
 from app.cases import replies
 from app.cases.casefile import LOOK_AGAIN, CaseFile
 from app.cases.freezing import Freezer
-from app.cases.picture import Picture, look
+from app.cases.picture import Picture, look, regrets_own_payment
 from app.cases.proof import Proof
 from app.cases.search import Theft, find_theft
 from app.cases.second_opinion import second_opinion
@@ -53,7 +53,8 @@ class TheftCase:
                     self._start(f"secure {account_id}", freezer.secure(account_id))
             freezing = any(name.startswith("secure") and not task.done() for name, task in self._tasks.items())
             in_review = any(money.status == "UNDER_REVIEW" for money in await case.held_money())
-            unsure = any(picture.verdict(account_id) is Verdict.UNSURE for account_id in loose)
+            may_be_theft = not regrets_own_payment(theft.victim.facts)
+            unsure = may_be_theft and any(picture.verdict(account_id) is Verdict.UNSURE for account_id in loose)
             if not (freezing or in_review or unsure) or case.minutes_left < LOOK_AGAIN:
                 return picture
             await case.something_new(minutes=LOOK_AGAIN)
@@ -80,8 +81,9 @@ class TheftCase:
         if statement := proof.statement_in_hand:
             evidence.append(statement)
         language = theft.victim.facts.language
-        if not held and _nobody_looks_criminal(picture):
-            if _report_is_contradicted(picture):
+        is_quarrel = regrets_own_payment(theft.victim.facts) and not picture.reasons(Verdict.CRIMINAL)
+        if not held and (is_quarrel or _everyone_looks_honest(picture)):
+            if is_quarrel or _report_is_contradicted(picture):
                 report = f"No freeze. The records don't support a theft of {theft.total:,} Tk. {picture.reasons()}"
                 await self._case.close("REJECTED", replies.NOT_A_THEFT[language], report, evidence)
             else:
@@ -112,7 +114,7 @@ class TheftCase:
         )
 
 
-def _nobody_looks_criminal(picture: Picture) -> bool:
+def _everyone_looks_honest(picture: Picture) -> bool:
     return all(each.verdict is Verdict.HONEST for each in picture.assessments.values())
 
 

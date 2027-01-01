@@ -59,3 +59,18 @@ create table if not exists officer_corrections (
     written_at     timestamptz not null default now()
 );
 create index if not exists officer_corrections_by_step on officer_corrections (step_key);
+
+-- Where the stolen money of each theft stands now. Cases that turned out to be no theft, or a repeat, are left out.
+create or replace view case_money as
+select c.case_key, c.run_key, c.bank, c.stolen_amount as stolen, f.frozen, f.for_now, m.cash,
+       greatest(c.stolen_amount - f.frozen - f.for_now - m.cash, 0) as loose
+from cases c
+cross join lateral (
+    select coalesce(sum(amount) filter (where kind = 'PERMANENT' and status = 'ACTIVE'), 0)::bigint as frozen,
+           coalesce(sum(amount) filter (where kind = 'TEMPORARY' or status = 'UNDER_REVIEW'), 0)::bigint as for_now
+    from freezes where case_key = c.case_key and status in ('ACTIVE', 'UNDER_REVIEW')
+) f
+cross join lateral (
+    select coalesce(sum(amount), 0)::bigint as cash from movements where case_key = c.case_key and to_account = 'CASH'
+) m
+where c.kind = 'THEFT' and c.stolen_amount > 0 and coalesce(c.outcome, '') not in ('REJECTED', 'DUPLICATE');
