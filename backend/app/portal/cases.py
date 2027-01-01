@@ -10,6 +10,7 @@ from datetime import datetime
 
 import asyncpg
 
+from app.portal.corrections import StepCorrection, corrections_for_case
 from app.portal.money_map import LinkedCase, Movement, case_movements, linked_cases_for
 
 
@@ -59,6 +60,7 @@ class Step:
     documents: list[str]
     evidence: list[str]
     unsure: str | None
+    corrections: list[StepCorrection]
 
 
 @dataclass(frozen=True)
@@ -163,6 +165,7 @@ async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | N
     is_home = row["bank"] == bank
     movements = await case_movements(db, case_key, bank, row["bank"])
     linked = await linked_cases_for(db, case_key, bank)
+    by_step = await corrections_for_case(db, case_key, bank)
     return CaseDetail(
         case_key=row["case_key"],
         run_id=row["run_id"],
@@ -180,7 +183,7 @@ async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | N
         message_to_caller=row["message_to_caller"] if is_home else None,
         report_to_bank=row["report_to_bank"] if is_home else None,
         freezes=[Freeze(**f) for f in freeze_rows],
-        steps=[Step(**s) for s in step_rows],
+        steps=[Step(**s, corrections=by_step.get(s["step_key"], [])) for s in step_rows],
         movements=movements,
         linked_cases=linked,
     )

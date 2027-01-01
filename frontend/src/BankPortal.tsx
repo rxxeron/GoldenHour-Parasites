@@ -4,18 +4,20 @@ import {
   type BankDocument,
   type CaseDetail,
   type CaseSummary,
+  type CorrectionSummary,
   del,
   type Freeze,
   type LinkedCluster,
   type Notice,
   post,
   put,
+  type StepCorrection,
 } from "./api";
 import { ListNote } from "./ListNote";
 import { MoneyMap } from "./MoneyMap";
 import { useLoaded } from "./useLoaded";
 
-type Tab = "cases" | "freezes" | "linked" | "notices" | "documents";
+type Tab = "cases" | "freezes" | "linked" | "corrections" | "notices" | "documents";
 
 function money(amount: number | null): string {
   return amount === null ? "—" : `${amount.toLocaleString()} Tk`;
@@ -51,6 +53,9 @@ export function BankPortal() {
         <button className={tab === "linked" ? "main-action" : ""} onClick={() => setTab("linked")}>
           Linked cases
         </button>
+        <button className={tab === "corrections" ? "main-action" : ""} onClick={() => setTab("corrections")}>
+          Corrections
+        </button>
         <button className={tab === "notices" ? "main-action" : ""} onClick={() => setTab("notices")}>
           Notices
         </button>
@@ -61,6 +66,7 @@ export function BankPortal() {
       {tab === "cases" && <CasesTab onOpen={setSelectedCase} />}
       {tab === "freezes" && <FreezesTab onOpenCase={setSelectedCase} />}
       {tab === "linked" && <LinkedCasesTab onOpenCase={setSelectedCase} />}
+      {tab === "corrections" && <CorrectionsTab onOpenCase={setSelectedCase} />}
       {tab === "notices" && <NoticesTab />}
       {tab === "documents" && <DocumentsTab />}
     </main>
@@ -170,6 +176,36 @@ function LinkedCasesTab({ onOpenCase }: { onOpenCase: (caseKey: number) => void 
                 ))}
               </ul>
             </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function CorrectionsTab({ onOpenCase }: { onOpenCase: (caseKey: number) => void }) {
+  const corrections = useLoaded<CorrectionSummary[]>("/corrections");
+  return (
+    <section className="card">
+      <h1>Officer corrections</h1>
+      <p>Steps your bank&apos;s officers flagged as wrong, and why.</p>
+      <ListNote list={corrections} empty="No officer corrections have been recorded yet." />
+      <ul className="rows">
+        {corrections.data?.map((item) => (
+          <li key={item.correction_key} className="step-row">
+            <div className="grow">
+              <div className="inline-meta">
+                <strong>
+                  Case {item.case_id} ({item.run_id})
+                </strong>
+                <span className="tag">{item.step_kind}</span>
+                <span>{item.step_summary}</span>
+              </div>
+              <p className="correction-text">{item.why}</p>
+              <small>Recorded by {item.written_by}</small>
+            </div>
+            <time dateTime={item.written_at}>{when(item.written_at)}</time>
+            <button onClick={() => onOpenCase(item.case_key)}>Open case</button>
           </li>
         ))}
       </ul>
@@ -339,6 +375,27 @@ function DocumentsTab() {
 function CaseView({ caseKey, onBack, onOpenCase }: { caseKey: number; onBack: () => void; onOpenCase: (key: number) => void }) {
   const detail = useLoaded<CaseDetail>(`/cases/${caseKey}`);
   const item = detail.data;
+  const [flaggingStep, setFlaggingStep] = useState<number | null>(null);
+  const [why, setWhy] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string>();
+
+  async function saveCorrection(event: FormEvent, stepKey: number) {
+    event.preventDefault();
+    setSaving(true);
+    setProblem(undefined);
+    try {
+      await post<StepCorrection>(`/cases/${caseKey}/steps/${stepKey}/corrections`, { why });
+      setFlaggingStep(null);
+      setWhy("");
+      await detail.reload();
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      setProblem(error.message);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
     <main>
@@ -461,22 +518,88 @@ function CaseView({ caseKey, onBack, onOpenCase }: { caseKey: number; onBack: ()
 
           <section className="card">
             <h2>Steps</h2>
+            {problem && (
+              <p className="problem" role="alert">
+                {problem}
+              </p>
+            )}
             {item.steps.length === 0 ? (
               <p>No steps recorded yet.</p>
             ) : (
               <ul className="rows">
                 {item.steps.map((step) => (
                   <li key={step.step_key} className="step-row">
-                    <div className="grow">
-                      <div className="inline-meta">
-                        <span className="tag">{step.kind}</span>
-                        <strong>{step.summary}</strong>
-                        {step.result && <span className="status">{step.result}</span>}
+                    <div className="grow stack">
+                      <div>
+                        <div className="inline-meta">
+                          <span className="tag">{step.kind}</span>
+                          <strong>{step.summary}</strong>
+                          {step.result && <span className="status">{step.result}</span>}
+                        </div>
+                        {step.reason && <p>Reason: {step.reason}</p>}
+                        {step.documents.length > 0 && <p>Documents: {step.documents.join(", ")}</p>}
+                        {step.evidence.length > 0 && <p>Evidence: {step.evidence.join(" · ")}</p>}
+                        {step.unsure && <p className="doubt">Doubt: {step.unsure}</p>}
                       </div>
-                      {step.reason && <p>Reason: {step.reason}</p>}
-                      {step.documents.length > 0 && <p>Documents: {step.documents.join(", ")}</p>}
-                      {step.evidence.length > 0 && <p>Evidence: {step.evidence.join(" · ")}</p>}
-                      {step.unsure && <p className="doubt">Doubt: {step.unsure}</p>}
+                      {step.corrections.length > 0 && (
+                        <div className="correction-list">
+                          {step.corrections.map((correction) => (
+                            <div key={correction.correction_key} className="correction-box">
+                              <strong>Officer correction</strong>: {correction.why}
+                              <div>
+                                <small>
+                                  {correction.written_by} · {when(correction.written_at)}
+                                </small>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {flaggingStep === step.step_key ? (
+                        <form className="stack" onSubmit={(event) => saveCorrection(event, step.step_key)}>
+                          <label>
+                            Why was this step wrong?
+                            <textarea
+                              rows={2}
+                              value={why}
+                              onChange={(event) => setWhy(event.target.value)}
+                              maxLength={2000}
+                              required
+                              placeholder="Explain what the system missed or judged wrongly."
+                            />
+                          </label>
+                          <div className="tabs">
+                            <button className="main-action" type="submit" disabled={saving}>
+                              Save correction
+                            </button>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => {
+                                setFlaggingStep(null);
+                                setWhy("");
+                                setProblem(undefined);
+                              }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <div>
+                          <button
+                            type="button"
+                            className="link"
+                            onClick={() => {
+                              setFlaggingStep(step.step_key);
+                              setWhy("");
+                              setProblem(undefined);
+                            }}
+                          >
+                            Record officer correction
+                          </button>
+                        </div>
+                      )}
                     </div>
                     <time dateTime={step.at}>{when(step.at)}</time>
                   </li>
