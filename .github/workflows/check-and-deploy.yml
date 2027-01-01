@@ -1,0 +1,75 @@
+# Checks every pull request. When main changes and passes, it goes online by itself.
+# To stop deploying, such as during judging, set the repository variable DEPLOY_PAUSED to true.
+name: Check and deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run: { working-directory: backend }
+    services:
+      db:
+        image: postgres:17-alpine
+        env: { POSTGRES_DB: goldenhour, POSTGRES_HOST_AUTH_METHOD: trust }
+        ports: ["5434:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres@127.0.0.1:5434/goldenhour
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run: { working-directory: frontend }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with: { node-version: 24, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci
+      - run: npm run build
+
+  deploy:
+    needs: [backend, frontend]
+    if: github.event_name == 'push' && vars.DEPLOY_PAUSED != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { fetch-depth: 0 }
+      - name: Offer this version to the server
+        run: git push --force origin HEAD:refs/heads/live
+      - name: Wait until it is online
+        env:
+          SITE: ${{ vars.SITE }}
+        run: |
+          for _ in $(seq 1 80); do
+            online=$(curl -fsS -m 5 "https://$SITE/version" || true)
+            if [ "$online" = "$GITHUB_SHA" ] && curl -fsS -m 5 "https://$SITE/health"; then
+              echo " $SITE runs $GITHUB_SHA"
+              exit 0
+            fi
+            sleep 8
+          done
+          echo "::error::The server still runs '$online'. Read its log: journalctl -u goldenhour-update"
+          exit 1
