@@ -10,6 +10,7 @@ import asyncpg
 from app.engine import store
 from app.engine.city import CityError
 from app.engine.store import Event
+from app.log_privacy import hide_phones
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,8 @@ class Worker:
             await store.mark_handled(self._db, event)
         except Exception as error:  # One bad event must not stop the others
             logger.warning("Event %s of %s (%s) failed: %s", event.n, event.run_id, event.kind, error)
-            await store.mark_failed(self._db, event, str(error) or type(error).__name__, _retry_after(event, error))
+            message = hide_phones(str(error) or type(error).__name__)
+            await store.mark_failed(self._db, event, message, _retry_after(event, error))
         finally:
             del self._busy[event.key]
 

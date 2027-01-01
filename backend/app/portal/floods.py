@@ -24,6 +24,10 @@ class TryLimit:
     def allows(self, address: str, now: float) -> bool:
         if len(self._tries) > MOST_ADDRESSES:
             self._tries = {who: tries for who, tries in self._tries.items() if tries[-1] > now - self._window}
+            if len(self._tries) > MOST_ADDRESSES:
+                excess = len(self._tries) - MOST_ADDRESSES
+                for stale in list(self._tries)[:excess]:
+                    del self._tries[stale]
         tries = self._tries.setdefault(address, deque(maxlen=self._most))
         if len(tries) == self._most and tries[0] > now - self._window:
             return False

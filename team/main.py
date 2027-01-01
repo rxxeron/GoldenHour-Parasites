@@ -28,7 +28,11 @@ logger = logging.getLogger(__name__)
 HERE = Path(__file__).parent
 EVENT_LIMIT = 5.0  # seconds. After this, the city sends the event again
 FEED = 150
-PHONE = re.compile(r"(?<!\d)(?:\+?88)?01[3-9](?:[\s-]?\d){8}(?!\d)")
+GAP = r"[ \t\xa0\-‐‑‒–—.()\u200b-\u200f\u202a-\u202e]{0,3}"
+COUNTRY = rf"(?:\+|[0০]{{2}})?[8৮]{GAP}[8৮]{GAP}[0০]"
+ABROAD = rf"{COUNTRY}(?:{GAP}[\dXx]){{8,11}}"
+MOBILE = rf"[0০]{GAP}[1১]{GAP}[3-9৩-৯Xx](?:{GAP}[\dXx]){{8}}"
+PHONE = re.compile(rf"(?<!\d)(?<!\d\.)(?:{ABROAD}|{MOBILE})(?!\d)")
 HEADERS = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; "

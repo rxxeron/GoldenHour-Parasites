@@ -110,9 +110,18 @@ class TheftCase:
             f"{theft.total:,} Tk was stolen. Frozen: {frozen or 'nothing'}. Held only for now: {for_now:,} Tk. "
             f"Taken out as cash: {picture.trail.cashed_out:,} Tk. {picture.reasons()}"
         )
+        opener = (await self._case.callers())[0]
+        owns_stolen = opener.facts.own_account is not False and any(
+            transfer.from_account in opener.accounts for transfer in theft.transfers
+        )
+        to_caller = (
+            replies.money_result(language, saved, theft.total, for_now)
+            if owns_stolen
+            else replies.REPORT_RECEIVED[language]
+        )
         await self._case.close(
             "RECOVERED" if saved >= theft.total else "PARTIAL" if saved else "LOST",
-            replies.money_result(language, saved, theft.total, for_now),
+            to_caller,
             report,
             evidence,
             picture.reasons(Verdict.UNSURE) or None,
