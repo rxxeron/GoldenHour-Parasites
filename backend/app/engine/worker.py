@@ -56,9 +56,7 @@ class Worker:
             await store.mark_handled(self._db, event)
         except Exception as error:  # One bad event must not stop the others
             logger.warning("Event %s of %s (%s) failed: %s", event.n, event.run_id, event.kind, error)
-            await store.mark_failed(
-                self._db, event, str(error) or type(error).__name__, _retry_after(event, error)
-            )
+            await store.mark_failed(self._db, event, str(error) or type(error).__name__, _retry_after(event, error))
         finally:
             del self._busy[event.key]
 

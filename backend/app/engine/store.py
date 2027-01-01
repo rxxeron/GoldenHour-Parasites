@@ -28,6 +28,12 @@ class Run:
     run_id: str
 
 
+@dataclass(frozen=True)
+class RunningRun(Run):
+    ends_at: datetime
+    seconds_per_minute: int
+
+
 async def save_event(db: asyncpg.Pool, city_url: str, payload: dict) -> tuple[Run, bool]:
     """Save an event once. Returns its run, and whether the event is new."""
     run_id, n = payload["run_id"], payload["n"]
@@ -39,9 +45,7 @@ async def save_event(db: asyncpg.Pool, city_url: str, payload: dict) -> tuple[Ru
             city_url,
             run_id,
         )
-        stored = await connection.fetchval(
-            "select payload from events where run_key = $1 and n = $2", run_key, n
-        )
+        stored = await connection.fetchval("select payload from events where run_key = $1 and n = $2", run_key, n)
         if run_key is None or _belongs_to_a_newer_run(stored, payload):
             run_key = await _open_run(connection, city_url, run_id)
         saved = await connection.fetchval(
@@ -93,10 +97,26 @@ async def end_run(db: asyncpg.Pool | asyncpg.Connection, run_key: int) -> None:
 
 
 async def open_runs(db: asyncpg.Pool, city_url: str) -> list[Run]:
-    rows = await db.fetch(
-        "select run_key, run_id from runs where city_url = $1 and status <> 'ENDED'", city_url
-    )
+    rows = await db.fetch("select run_key, run_id from runs where city_url = $1 and status <> 'ENDED'", city_url)
     return [Run(**row) for row in rows]
+
+
+async def running_run(db: asyncpg.Pool, run_key: int) -> RunningRun | None:
+    row = await db.fetchrow(
+        "select run_key, run_id, ends_at, seconds_per_minute from runs where run_key = $1 and status = 'RUNNING'",
+        run_key,
+    )
+    return RunningRun(**row) if row else None
+
+
+async def find_event(db: asyncpg.Pool, run_key: int, kind: str, fields: dict) -> dict | None:
+    """The first event of this kind with these fields."""
+    return await db.fetchval(
+        "select payload from events where run_key = $1 and kind = $2 and payload @> $3 order by n limit 1",
+        run_key,
+        kind,
+        fields,
+    )
 
 
 async def last_event_before_a_gap(db: asyncpg.Pool, run_key: int) -> tuple[int, bool]:
@@ -119,9 +139,7 @@ async def waiting_events(db: asyncpg.Pool) -> list[Event]:
 
 
 async def mark_handled(db: asyncpg.Pool, event: Event) -> None:
-    await db.execute(
-        "update events set handled_at = now() where run_key = $1 and n = $2", event.run_key, event.n
-    )
+    await db.execute("update events set handled_at = now() where run_key = $1 and n = $2", event.run_key, event.n)
 
 
 async def mark_failed(db: asyncpg.Pool, event: Event, error: str, retry_after: float | None) -> None:

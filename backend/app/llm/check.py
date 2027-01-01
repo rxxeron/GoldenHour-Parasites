@@ -1,56 +1,67 @@
-"""Tries the key with real calls to both models: a Bangla message, 20 messages at once and a scanned PDF.
+"""Tries each model with real calls: a Bangla message, 20 messages at once, and a scanned PDF if you give one.
 
     uv run python -m app.llm.check scan.pdf
 
-It costs a few cents and needs GEMINI_API_KEY and DATABASE_URL in .env.
+It needs a model's key in .env, and costs about a cent.
 """
 
 import asyncio
-import os
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
+from time import monotonic
 
-from dotenv import load_dotenv
+import asyncpg
+from pydantic import BaseModel
 
 from app.db.pool import open_pool
-from app.llm.client import BACKUP_MODEL, MAIN_MODEL, LLMError, open_llm
-from app.llm.costs import CaseRef
-from app.llm.messages import read_message
-from app.llm.pdfs import read_pdf
+from app.llm.client import Llm, LlmUnavailable, Model, Purpose
+from app.llm.pdfs import pdf_text
+from app.settings import load_settings
 
+TASK = "Give the amount that was taken in Taka, and the transaction id. '5 hajar' is 5000."
 BANGLA = "আমার একাউন্ট থেকে ১২ হাজার টাকা চলে গেছে, আমি কিছু করিনি। লেনদেন নম্বর TX-1234567।"
-BANGLISH = "amar account theke {amount} hajar taka chole gese, ami kichu kori nai. taratari dekhen"
-NO_CASE = CaseRef()
+BANGLISH = "amar account theke {} hajar taka chole gese, ami kichu kori nai. taratari dekhen"
+PURPOSE = Purpose("check the model")
+
+
+class Report(BaseModel):
+    amount: int | None
+    transaction_id: str | None
+
+
+async def check(db: asyncpg.Pool, model: Model, scan: Path | None) -> None:
+    llm = Llm(db, [model])
+
+    async def read(text: str) -> tuple[Report | None, float]:
+        started = monotonic()
+        try:
+            return await llm.read(Report, TASK, text, PURPOSE), monotonic() - started
+        except LlmUnavailable:
+            return None, monotonic() - started
+
+    found, seconds = await read(BANGLA)
+    right = found == Report(amount=12_000, transaction_id="TX-1234567")
+    print(f"\n{model.name}\n  Bangla message: {'right' if right else f'WRONG, {found}'} in {seconds:.1f} s")
+
+    amounts = range(1, 21)
+    answers = await asyncio.gather(*(read(BANGLISH.format(amount)) for amount in amounts))
+    right = sum(
+        bool(found) and found.amount == 1_000 * amount for (found, _), amount in zip(answers, amounts, strict=True)
+    )
+    print(f"  20 at once: {right} right, the slowest in {max(seconds for _, seconds in answers):.1f} s")
+
+    if scan:
+        started = monotonic()
+        text = await pdf_text(llm, scan.read_bytes(), PURPOSE)
+        print(f"  {scan.name} in {monotonic() - started:.1f} s, compare it with the page:\n\n{text}")
+    await llm.close()
 
 
 async def main(scan: Path | None) -> None:
-    load_dotenv()
-    db = await open_pool(os.environ["DATABASE_URL"])
-    for model in (MAIN_MODEL, BACKUP_MODEL):
-        print(f"\n=== {model}")
-        started = datetime.now(UTC)
-        llm = await open_llm(db, os.environ["GEMINI_API_KEY"], main_model=model, backup_model=model)
-        try:
-            print((await read_message(llm, BANGLA, NO_CASE)).model_dump_json(indent=2))
-            texts = [BANGLISH.format(amount=amount) for amount in range(1, 21)]
-            answers = await asyncio.gather(
-                *(read_message(llm, text, NO_CASE) for text in texts), return_exceptions=True
-            )
-            print(f"20 at once: {sum(not isinstance(answer, Exception) for answer in answers)} answered")
-            if scan:
-                print((await read_pdf(llm, scan.read_bytes(), NO_CASE)).model_dump_json(indent=2))
-        except LLMError as error:
-            print(f"Failed: {error}")
-        await llm.close()
-        totals = await db.fetchrow(
-            """select count(*) as calls, count(error) as failed, round(avg(took_ms)) as average_ms,
-                      max(took_ms) as slowest_ms, sum(cost_usd) as cost_usd
-               from llm_calls where model = $1 and called_at >= $2""",
-            model,
-            started,
-        )
-        print(dict(totals))
+    settings = load_settings()
+    db = await open_pool(settings.database_url)
+    for model in settings.models:
+        await check(db, model, scan)
     await db.close()
 
 

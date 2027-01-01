@@ -38,8 +38,11 @@ create table if not exists cases (
     case_id           text not null,
     bank              text not null,                       -- where the customer logged in
     customer_id       text not null,
+    kind              text not null,                       -- THEFT or RELEASE
     urgent            boolean not null default false,
     unsure            text,                                -- what we could not establish
+    stolen_refs       text[] not null default '{}',        -- the transfers that took the money
+    stolen_amount     bigint,
     outcome           text,
     message_to_caller text,
     report_to_bank    text,
@@ -66,6 +69,74 @@ create table if not exists steps (
 );
 create index if not exists steps_by_case on steps (case_key, step_key);
 
+-- The same step is written once, even when a case starts again after a restart.
+create unique index if not exists steps_once on steps (case_key, kind, md5(summary || coalesce(result, '')));
+
+-- Every customer message, what we understood, and the case it belongs to (empty when it needed none).
+create table if not exists messages (
+    run_key       bigint not null references runs,
+    message_id    text not null,
+    case_key      bigint references cases,
+    at            timestamptz not null,
+    bank          text not null,
+    customer_id   text not null,
+    customer_name text not null,
+    accounts      text[] not null,
+    body          text not null,
+    transfer_ref  text,
+    files         jsonb not null default '[]',
+    understood    jsonb,
+    primary key (run_key, message_id)
+);
+
+-- Requests to people and banks. `name` is ours, so a case that starts again finds the request it already sent.
+create table if not exists actions (
+    case_key  bigint not null references cases,
+    name      text not null,
+    request   jsonb not null,
+    action_id text,                                        -- empty while we don't know whether the bank got it
+    ready_at  timestamptz,
+    result    jsonb,
+    primary key (case_key, name)
+);
+
+-- Where the stolen money of a case went. Cases that share a to_account are linked.
+create table if not exists movements (
+    case_key     bigint not null references cases,
+    ref          text not null,
+    at           timestamptz not null,
+    amount       bigint not null,                          -- the stolen part of the transfer
+    from_account text not null,
+    to_account   text not null,                            -- an account, or CASH
+    to_bank      text not null,
+    primary key (case_key, ref)
+);
+
+-- Rules that a bank changed during a run.
+create table if not exists rule_changes (
+    run_key   bigint not null references runs,
+    withdrawn text not null,
+    document  text not null,
+    bank      text not null,
+    rules     jsonb not null,
+    primary key (run_key, document)
+);
+
+-- What each LLM call cost. A case's cost is the sum of its calls.
+create table if not exists llm_calls (
+    call_key   bigint generated always as identity primary key,
+    run_key    bigint references runs,                     -- empty for work outside a run
+    case_key   bigint references cases,
+    message_id text,
+    purpose    text not null,
+    model      text not null,
+    tokens_in  int not null,
+    tokens_out int not null,
+    cost_usd   numeric(12, 6) not null,
+    called_at  timestamptz not null default now()
+);
+alter table llm_calls alter column run_key drop not null;  -- for databases from before this was allowed
+
 -- Freezes that our requests made.
 create table if not exists freezes (
     run_key    bigint not null references runs,
@@ -77,5 +148,6 @@ create table if not exists freezes (
     kind       text not null,                              -- TEMPORARY or PERMANENT
     status     text not null,
     basis      text not null,                              -- the document that allows it
+    since      timestamptz not null,                       -- city time
     primary key (run_key, freeze_id)
 );

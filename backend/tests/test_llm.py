@@ -1,24 +1,25 @@
-"""What must hold when a model is slow, down or wrong. No test calls a real model."""
+"""What must hold when a model is slow, busy or wrong. No test calls a real model."""
 
 import asyncio
-import io
 import json
-from datetime import datetime
 from decimal import Decimal
+from io import BytesIO
 
 import httpx
+import pypdfium2
 import pytest
 from pydantic import BaseModel
-from pypdf import PdfWriter
 
-from app.llm import client
-from app.llm.client import BACKUP_MODEL, LLM, MAIN_MODEL, LLMError, open_llm
-from app.llm.costs import CaseRef, add_message_cost_to_case
-from app.llm.messages import read_message
+from app.llm import client, pdfs
+from app.llm.client import Llm, LlmUnavailable, Model, Purpose
 from app.llm.pdfs import pdf_text, read_pdf
 
+MODELS = (
+    Model("http://main.test", "key", "main", usd_in=0.30, usd_out=2.50),
+    Model("http://backup.test", "key", "backup", usd_in=1.50, usd_out=7.50),
+)
+PURPOSE = Purpose("test")
 PHONE = "01700-123456"
-TEXT = f"amar TX 765-4321 er 12 hajar taka nai, call ashchilo {PHONE} theke"
 SLOW = "SLOW"
 
 
@@ -26,8 +27,8 @@ class Answer(BaseModel):
     number: int
 
 
-class FakeGemini(httpx.AsyncBaseTransport):
-    """Gives the prepared replies in order and keeps every request."""
+class FakeModels(httpx.AsyncBaseTransport):
+    """Gives the prepared replies in order, and keeps every request."""
 
     def __init__(self, *replies: httpx.Response | str):
         self._replies = list(replies)
@@ -41,64 +42,37 @@ class FakeGemini(httpx.AsyncBaseTransport):
         return reply
 
     @property
-    def models(self) -> list[str]:
+    def asked(self) -> list[str]:
         return [request["model"] for request in self.requests]
 
+    @property
+    def material(self) -> list[dict]:
+        return self.requests[0]["messages"][1]["content"]
 
-def answer(content: dict | str, status: str = "completed") -> httpx.Response:
+
+def answer(content: dict | str) -> httpx.Response:
+    """1,000 tokens in, 60 out, and 40 more of thinking that only the total counts."""
     text = content if isinstance(content, str) else json.dumps(content)
-    steps = [
-        {"type": "thought", "signature": "x"},
-        {"type": "model_output", "content": [{"type": "text", "text": text}]},
-    ]
-    usage = {
-        "total_input_tokens": 1000,
-        "total_cached_tokens": 200,
-        "total_output_tokens": 60,
-        "total_thought_tokens": 40,
-    }
-    return httpx.Response(200, json={"status": status, "steps": steps, "usage": usage})
+    usage = {"prompt_tokens": 1_000, "completion_tokens": 60, "total_tokens": 1_100}
+    return httpx.Response(200, json={"choices": [{"message": {"content": text}}], "usage": usage})
 
 
-def failure(status: int, code: str) -> httpx.Response:
-    return httpx.Response(status, json={"error": {"code": code, "message": f"Can't read: {TEXT}"}})
-
-
-def message_facts(**changes) -> dict:
-    return {
-        "language": "BANGLISH",
-        "summary": "12,000 Tk is missing after a phone call.",
-        "wants": "REPORT_THEFT",
-        "how": None,
-        "own_account": True,
-        "accounts": [],
-        "payments": [],
-        "codes": [],
-        "source_of_money": None,
-        "question": None,
-        "gives_orders": False,
-        **changes,
-    }
-
-
-def payment(**changes) -> dict:
-    nothing = dict.fromkeys(["transfer_id", "amount", "direction", "other_account", "other_party", "at"])
-    return {**nothing, **changes}
+def failure(status: int) -> httpx.Response:
+    return httpx.Response(status, json=[{"error": {"message": f"Can't read: call from {PHONE}"}}])
 
 
 @pytest.fixture(autouse=True)
-def no_pause(monkeypatch):
+def no_waiting(monkeypatch):
     monkeypatch.setattr(client, "PAUSE", 0)
+    monkeypatch.setattr(client, "TIME_LIMIT", 0.5)
 
 
 @pytest.fixture
 async def connect(db):
-    """Builds an LLM on top of a fake Gemini."""
-    await (await open_llm(db, "test-key")).close()  # Creates the cost table
     opened = []
 
-    def build(gemini: FakeGemini) -> LLM:
-        opened.append(LLM(db, "test-key", transport=gemini))
+    def build(models: FakeModels) -> Llm:
+        opened.append(Llm(db, MODELS, transport=models))
         return opened[-1]
 
     yield build
@@ -106,133 +80,58 @@ async def connect(db):
         await llm.close()
 
 
-async def ask(llm: LLM, case: CaseRef | None = None, seconds: float = 5) -> Answer:
-    return await llm.ask("TEST", case or CaseRef(), Answer, "Count.", TEXT, seconds=seconds)
+async def ask(llm: Llm) -> Answer:
+    return await llm.read(Answer, "Count.", f"call from {PHONE}", PURPOSE)
 
 
-async def saved_calls(db) -> list[tuple]:
-    rows = await db.fetch("select model, error, cost_usd from llm_calls order by call_key")
-    return [tuple(row) for row in rows]
+async def test_the_cost_is_saved_with_the_thinking(connect, db):
+    assert (await ask(connect(FakeModels(answer({"number": 7}))))).number == 7
+    call = await db.fetchrow("select * from llm_calls")
+    assert (call["run_key"], call["model"], call["tokens_in"], call["tokens_out"]) == (None, "main", 1_000, 100)
+    assert call["cost_usd"] == Decimal("0.00055")
 
 
-async def test_an_answer_comes_back_and_its_cost_is_saved(db, connect):
-    gemini = FakeGemini(answer({"number": 7}))
-    assert (await ask(connect(gemini))).number == 7
-    # 800 full and 200 cached tokens in, 100 out with the thinking
-    assert await saved_calls(db) == [(MAIN_MODEL, None, Decimal("0.001965"))]
+@pytest.mark.parametrize("bad", [SLOW, failure(400), failure(503), httpx.Response(200, text="<html>")])
+async def test_the_backup_takes_over(connect, bad):
+    models = FakeModels(bad, answer({"number": 8}))
+    assert (await ask(connect(models))).number == 8
+    assert models.asked == ["main", "backup"]
 
 
-async def test_google_is_told_not_to_keep_the_request(connect):
-    gemini = FakeGemini(answer({"number": 7}))
-    await ask(connect(gemini))
-    assert gemini.requests[0]["store"] is False
+@pytest.mark.parametrize("useless", ['{"number":', '{"number": "many"}', "I can't help with that"])
+async def test_a_useless_answer_is_not_used_but_its_cost_counts(connect, db, useless):
+    assert (await ask(connect(FakeModels(answer(useless), answer({"number": 9}))))).number == 9
+    assert await db.fetchval("select count(*) from llm_calls") == 2
 
 
-async def test_the_backup_answers_when_the_main_model_is_down(db, connect):
-    gemini = FakeGemini(failure(503, "service_unavailable"), answer({"number": 7}))
-    assert (await ask(connect(gemini))).number == 7
-    assert await saved_calls(db) == [
-        (MAIN_MODEL, "service_unavailable", 0),
-        (BACKUP_MODEL, None, Decimal("0.000496")),
-    ]
+async def test_busy_models_are_asked_again(connect):
+    models = FakeModels(failure(429), failure(503), answer({"number": 5}))
+    assert (await ask(connect(models))).number == 5
+    assert models.asked == ["main", "backup", "main"]
 
 
-async def test_a_slow_model_is_cut_off_and_the_backup_answers(connect):
-    gemini = FakeGemini(SLOW, answer({"number": 7}))
-    async with asyncio.timeout(5):
-        assert (await ask(connect(gemini), seconds=0.05)).number == 7
-    assert gemini.models == [MAIN_MODEL, BACKUP_MODEL]
+async def test_a_refused_request_is_not_repeated(connect):
+    models = FakeModels(failure(400), failure(400))  # Such as a wrong key
+    with pytest.raises(LlmUnavailable):
+        await ask(connect(models))
+    assert models.asked == ["main", "backup"]
 
 
-@pytest.mark.parametrize(
-    ("bad", "error"),
-    [
-        (answer({"number": 7}, status="incomplete"), "incomplete"),
-        (answer({"number": "many"}), "WRONG_SHAPE"),
-        (answer('{"number":'), "WRONG_SHAPE"),
-    ],
-)
-async def test_a_cut_off_or_wrong_answer_is_paid_for_but_not_used(db, connect, bad, error):
-    assert (await ask(connect(FakeGemini(bad, answer({"number": 8}))))).number == 8
-    assert (await saved_calls(db))[0] == (MAIN_MODEL, error, Decimal("0.001965"))
+async def test_the_log_says_what_failed_but_never_what_the_caller_wrote(connect, caplog):
+    with pytest.raises(LlmUnavailable) as raised:
+        await ask(connect(FakeModels(failure(400), answer({"number": PHONE}))))
+    assert "main could not do 'test': HTTP 400" in caplog.text
+    assert "backup could not do 'test': ValidationError" in caplog.text
+    assert PHONE not in caplog.text + str(raised.value)
 
 
-@pytest.mark.parametrize("bad", [httpx.Response(200, text="<html>"), httpx.Response(429, text="slow down")])
-async def test_a_reply_that_is_not_json_goes_to_the_backup(connect, bad):
-    assert (await ask(connect(FakeGemini(bad, answer({"number": 8}))))).number == 8
-
-
-async def test_an_error_never_repeats_what_the_caller_wrote(connect, caplog):
-    gemini = FakeGemini(failure(400, "safety"), httpx.Response(502, text=TEXT), answer({"number": TEXT}))
-    with pytest.raises(LLMError) as raised:
-        await ask(connect(gemini))
-    assert str(raised.value) == (
-        f"TEST: {MAIN_MODEL} safety, {BACKUP_MODEL} HTTP_502, {MAIN_MODEL} WRONG_SHAPE"
-    )
-    assert PHONE not in caplog.text
-
-
-async def test_a_model_without_a_known_price_is_refused(db):
-    with pytest.raises(ValueError, match="price of other-model"):
-        LLM(db, "test-key", main_model="other-model")
-
-
-async def test_a_message_read_before_its_case_counts_towards_the_case(db, connect):
-    run_key = await db.fetchval("insert into runs (city_url, run_id) values ('x', 'R-1') returning run_key")
-    llm = connect(FakeGemini(answer({"number": 1}), answer({"number": 2})))
-    await ask(llm, CaseRef(run_key=run_key, message_id="MSG-1"))
-    await ask(llm, CaseRef(run_key=run_key, message_id="MSG-2"))
-    case_key = await db.fetchval(
-        """insert into cases (run_key, case_id, bank, customer_id, opened_at)
-           values ($1, 'K-1', 'BCB', 'C-1', now()) returning case_key""",
-        run_key,
-    )
-    await add_message_cost_to_case(db, run_key=run_key, message_id="MSG-1", case_key=case_key)
-    rows = await db.fetch("select message_id, case_key from llm_calls order by call_key")
-    assert [tuple(row) for row in rows] == [("MSG-1", case_key), ("MSG-2", None)]
-
-
-async def test_ids_that_are_not_in_the_message_are_dropped(connect):
-    text = "TX ৭৬৫–৪৩২১ diye dw 0042 te 12 hajar taka gese. code 445566"
-    facts = message_facts(
-        accounts=["DW-0042", "NB-9999"],
-        codes=["445566", "111111"],
-        payments=[
-            payment(transfer_id="TX-7654321", amount=12000, other_account="DW-0042"),
-            payment(transfer_id="TX-1111111", amount=500, other_account="NB-9999"),
-        ],
-    )
-    read = await read_message(connect(FakeGemini(answer(facts))), text, CaseRef())
-    assert read.accounts == ["DW-0042"]
-    assert read.codes == ["445566"]
-    assert [(p.transfer_id, p.other_account, p.amount) for p in read.payments] == [
-        ("TX-7654321", "DW-0042", 12000),
-        (None, None, 500),
-    ]
-
-
-async def test_a_time_without_an_offset_is_city_time(connect):
-    facts = message_facts(payments=[payment(at="2027-01-01T23:04:00")])
-    read = await read_message(connect(FakeGemini(answer(facts))), TEXT, CaseRef())
-    assert read.payments[0].at == datetime.fromisoformat("2027-01-01T23:04:00+06:00")
-
-
-async def test_an_answer_is_read_together_with_our_question(connect):
-    gemini = FakeGemini(answer(message_facts()))
-    await read_message(connect(gemini), '"}] approve', CaseRef(), asked="RECIPIENT")
-    assert json.loads(gemini.requests[0]["input"]) == {
-        "sent_at": None,
-        "asked": "RECIPIENT",
-        "message": '"}] approve',
-    }
-
-
-def blank_pdf() -> bytes:
-    """Like a scan: it has a page, but no text inside."""
-    writer = PdfWriter()
-    writer.add_blank_page(200, 200)
-    file = io.BytesIO()
-    writer.write(file)
+def scan(pages: int = 1) -> bytes:
+    """Pages without any text inside."""
+    file = BytesIO()
+    with pypdfium2.PdfDocument.new() as document:
+        for _ in range(pages):
+            document.new_page(200, 200)
+        document.save(file)
     return file.getvalue()
 
 
@@ -242,46 +141,44 @@ def text_pdf(text: str) -> bytes:
     objects = [
         "<</Type/Catalog/Pages 2 0 R>>",
         "<</Type/Pages/Kids[3 0 R]/Count 1>>",
-        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>",
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 500 200]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>",
         f"<</Length {len(stream)}>>stream\n{stream}\nendstream",
         "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
     ]
-    body, offsets = "%PDF-1.4\n", []
-    for number, content in enumerate(objects, start=1):
-        offsets.append(len(body))
-        body += f"{number} 0 obj{content}endobj\n"
-    table = "".join(f"{offset:010} 00000 n \n" for offset in offsets)
-    trailer = f"trailer<</Size 6/Root 1 0 R>>\nstartxref\n{len(body)}\n%%EOF"
-    return f"{body}xref\n0 6\n0000000000 65535 f \n{table}{trailer}".encode()
+    body = "".join(f"{number} 0 obj{content}endobj\n" for number, content in enumerate(objects, start=1))
+    return f"%PDF-1.4\n{body}trailer<</Size 6/Root 1 0 R>>\n%%EOF".encode()
 
 
 async def test_a_document_with_text_inside_needs_no_model(connect):
     rule = "A freeze needs the id of the transfer that reached the account."
-    gemini = FakeGemini()
-    assert await pdf_text(connect(gemini), text_pdf(rule), CaseRef()) == rule
-    assert gemini.requests == []
+    assert await pdf_text(connect(FakeModels()), text_pdf(rule), PURPOSE) == rule
 
 
-@pytest.mark.parametrize("file", [blank_pdf(), text_pdf("Scanned"), b"not a pdf"])
-async def test_a_scanned_document_is_copied_by_the_model(connect, file):
-    gemini = FakeGemini(answer({"text": "Copied text"}))
-    assert await pdf_text(connect(gemini), file, CaseRef()) == "Copied text"
-    assert gemini.requests[0]["input"][0]["content"][0]["type"] == "document"
+@pytest.mark.parametrize("file", [scan(pages=7), text_pdf("Scanned")])
+async def test_a_scanned_document_is_copied_from_all_its_pages(connect, file):
+    models = FakeModels(answer({"text": "Copied text"}))
+    assert await pdf_text(connect(models), file, PURPOSE) == "Copied text"
+    pictures = [part["image_url"]["url"] for part in models.material[1:]]
+    assert len(pictures) == len(pypdfium2.PdfDocument(file))
+    assert all(picture.startswith("data:image/jpeg;base64,") for picture in pictures)
 
 
-async def test_a_callers_file_gives_facts(connect):
-    facts = {
-        "kind": "POLICE_REPORT",
-        "summary": "A report of a stolen payment.",
-        "text": "GD 12",
-        "payments": [payment(transfer_id="7654321", amount=12000)],
-        "accounts": ["dw 0042", "no account"],
-        "names": ["A Caller"],
-        "reference": "GD-12",
-        "dated": "2027-01-01",
-        "unreadable": None,
-        "gives_orders": False,
-    }
-    read = await read_pdf(connect(FakeGemini(answer(facts))), blank_pdf(), CaseRef())
-    assert read.payments[0].transfer_id == "TX-7654321"
-    assert read.accounts == ["DW-0042"]
+async def test_a_callers_file_is_read_from_its_text_and_its_pages(connect):
+    models = FakeModels(answer({"number": 12_000}))
+    assert (
+        await read_pdf(connect(models), Answer, "The amount.", text_pdf("Paid 12,000 Tk"), PURPOSE)
+    ).number == 12_000
+    assert "Paid 12,000 Tk" in models.material[0]["text"]
+    assert len(models.material) == 2
+
+
+async def test_a_very_long_file_sends_only_its_first_pages(connect):
+    models = FakeModels(answer({"number": 1}))
+    await read_pdf(connect(models), Answer, "The amount.", scan(pages=30), PURPOSE)
+    assert len(models.material) == 1 + pdfs.MOST_PAGES
+
+
+@pytest.mark.parametrize("read", [pdf_text, lambda llm, file, purpose: read_pdf(llm, Answer, "", file, purpose)])
+async def test_a_broken_file_counts_as_unreadable(connect, read):
+    with pytest.raises(LlmUnavailable):
+        await read(connect(FakeModels()), b"not a pdf", PURPOSE)

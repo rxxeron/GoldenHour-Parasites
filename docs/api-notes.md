@@ -23,7 +23,7 @@ By `run_id` and `n`, its number in the run. `GET /runs/{run}/inbox?after={n}` re
 | Request a freeze | usually 6 | 54 |
 | Get approval for a large freeze | 8 | 72 |
 
-The API docs don't say how long a temporary freeze lasts. Look for it in the bank documents.
+The API docs don't say how long a temporary freeze lasts. See the traps below.
 
 **What can we ask for, how can a case end, and why can a bank refuse?**
 
@@ -42,7 +42,8 @@ Only the bank tokens in `BANK_JOINED`, which are new for every run. The key stay
 - **The first message is not a statement.** If a rule needs one, ask the caller something first. That takes 5 city minutes.
 - **An account's id counts as evidence** only after we have looked that account up in this run.
 - **Statements and police reports count** only in the case of the caller who gave them.
-- **A bank that isn't connected** shows only tonight's transfers, without the other account, so the trail stops there. We can still ask it for a freeze, but we can't send a one-time code.
+- **A bank that isn't connected** lists only tonight's transfers, without the other account. `GET /transfers/{ref}` does name both accounts, so we can still follow the money. We can also ask that bank for a freeze, but not send a one-time code.
+- **A temporary freeze ended after 20 city minutes in our test,** although NB-C14 says 30. Renew it after 10. A renewal can come back with a new freeze id, so confirm that one.
 - **Limits:** 10 requests a second for each run, 200 transfers in one answer, 5 to 30 minutes for a watch.
 
 ## For Maze

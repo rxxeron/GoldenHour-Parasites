@@ -7,13 +7,18 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.cases.messages import answer_message
+from app.cases.casefile import Tools
+from app.cases.desk import Desk
 from app.db.pool import open_pool
 from app.engine.api import router as event_api
 from app.engine.city import City
+from app.engine.clock import Clock
 from app.engine.intake import Intake
+from app.engine.signals import Signals
 from app.engine.store import Event
 from app.engine.worker import Worker
+from app.llm.client import Llm
+from app.rules.finder import RuleBook
 from app.settings import load_settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -25,23 +30,38 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = load_settings()
     db = await open_pool(settings.database_url)
     city = City(settings.city_url, settings.city_key)
+    llm = Llm(db, settings.models)
+    signals = Signals()
+    desk = Desk(Tools(db, city, llm, Clock(), signals, RuleBook(db, llm)))
 
     async def connect_bank(event: Event) -> None:
         await city.connect_bank(event.run_id, event.payload["bank"], event.payload["token"])
 
-    async def handle_message(event: Event) -> None:
-        await answer_message(db, city, event)
+    worker = Worker(
+        db,
+        {
+            "BANK_JOINED": connect_bank,
+            "MESSAGE": desk.on_message,
+            "RULE_CHANGE": desk.on_rule_change,
+            "FREEZE_LAPSED": desk.on_freeze_lapsed,
+        },
+    )
+    intake = Intake(db, city, worker, signals, settings.city_url)
 
-    worker = Worker(db, {"BANK_JOINED": connect_bank, "MESSAGE": handle_message})
-    intake = Intake(db, city, worker, settings.city_url)
+    async def pick_up_work() -> None:
+        await intake.catch_up_all()
+        await desk.resume()
+
     app.state.settings = settings
     app.state.intake = intake
 
-    background = [asyncio.create_task(worker.run()), asyncio.create_task(intake.catch_up_all())]
+    background = [asyncio.create_task(worker.run()), asyncio.create_task(pick_up_work())]
     yield
     for task in background:
         task.cancel()
     await asyncio.gather(*background, return_exceptions=True)
+    await desk.stop()
+    await llm.close()
     await city.close()
     await db.close()
 
