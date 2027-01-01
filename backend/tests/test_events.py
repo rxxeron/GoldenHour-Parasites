@@ -10,6 +10,7 @@ from app.engine import store
 from app.engine.api import router
 from app.engine.city import CityError
 from app.engine.intake import Intake
+from app.engine.signals import Signals
 from app.engine.worker import Worker
 
 CITY = "http://city.test"
@@ -64,7 +65,7 @@ async def test_a_new_run_with_an_old_id_is_kept_apart(db):
 
 async def test_missed_events_are_fetched(db):
     sent = [bank_joined(1), event(2, "MESSAGE", id="MSG-1"), event(3, "MESSAGE", id="MSG-2")]
-    intake = Intake(db, FakeCity(sent), Worker(db, {}), CITY)
+    intake = Intake(db, FakeCity(sent), Worker(db, {}), Signals(), CITY)
     await intake.receive(sent[0])
     await intake.receive(sent[2])
     async with asyncio.timeout(5):
@@ -103,15 +104,11 @@ async def test_only_the_city_can_send_events(db):
     app = FastAPI()
     app.include_router(router)
     app.state.settings = SimpleNamespace(city_key=KEY)
-    app.state.intake = Intake(db, FakeCity([]), Worker(db, {}), CITY)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app), base_url="http://backend.test"
-    ) as client:
+    app.state.intake = Intake(db, FakeCity([]), Worker(db, {}), Signals(), CITY)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://backend.test") as client:
         right = {"Authorization": f"Bearer {KEY}"}
         assert (await client.post("/events", json=bank_joined(1))).status_code == 401
-        assert (
-            await client.post("/events", json=event(0, "CONNECTION_CHECK"), headers=right)
-        ).status_code == 200
+        assert (await client.post("/events", json=event(0, "CONNECTION_CHECK"), headers=right)).status_code == 200
         assert await db.fetchval("select count(*) from events") == 0
         assert (await client.post("/events", json=bank_joined(1), headers=right)).status_code == 200
         assert await db.fetchval("select count(*) from events") == 1

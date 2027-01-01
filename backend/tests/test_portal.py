@@ -30,9 +30,7 @@ async def app(db, monkeypatch) -> FastAPI:
 
 
 def browser(app: FastAPI, cookies: dict[str, str] | None = None) -> httpx.AsyncClient:
-    return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app), base_url="http://portal.test", cookies=cookies
-    )
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://portal.test", cookies=cookies)
 
 
 async def sign_up(app: FastAPI, **changes) -> httpx.Response:
@@ -128,9 +126,7 @@ async def test_an_admin_is_not_an_officer(app):
 
 async def test_nobody_can_sign_up_as_an_admin_or_as_approved(app, db):
     assert (await sign_up(app, role="ADMIN", approved_at="2027-01-01")).status_code == 201
-    officer = await db.fetchrow(
-        "select role, approved_at from portal_users where email = $1", OFFICER["email"]
-    )
+    officer = await db.fetchrow("select role, approved_at from portal_users where email = $1", OFFICER["email"])
     assert dict(officer) == {"role": "OFFICER", "approved_at": None}
 
 
