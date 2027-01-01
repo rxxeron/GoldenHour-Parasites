@@ -270,7 +270,12 @@ async function send<T>(method: string, path: string, body?: object): Promise<T> 
   }
   const text = await response.text();
   if (!response.ok) throw new ApiError(response.status, readProblem(text));
-  return (text ? JSON.parse(text) : undefined) as T;
+  if (!text) return undefined as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new ApiError(response.status, "The server sent an unreadable response.");
+  }
 }
 
 /** The backend explains a refusal in `detail`: one sentence, or a list when a field is wrong. */

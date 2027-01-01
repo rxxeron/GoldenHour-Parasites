@@ -19,8 +19,10 @@ export function MoneyMap({ trail, stolen, isTheft }: MoneyMapProps) {
   const width = Math.max(...stops.map((stop) => stop.x)) + WIDTH;
   const height = Math.max(...stops.map((stop) => stop.y)) + HEIGHT;
 
+  const base = Math.max(stolen, 1);
+
   return (
-    <div className="map-scroll">
+    <div className="map-scroll" tabIndex={0} role="region" aria-label="Money trail">
       <div className="money-map" style={{ width, height }}>
         <svg width={width} height={height} aria-hidden="true">
           {trail.flows.map((flow, index) => {
@@ -34,7 +36,7 @@ export function MoneyMap({ trail, stolen, isTheft }: MoneyMapProps) {
                 d={`M${x1} ${y1}C${middle} ${y1} ${middle} ${y2} ${x2} ${y2}`}
                 fill="none"
                 stroke={to.bank === "CASH" ? "var(--ink)" : "var(--action)"}
-                strokeWidth={Math.max(4, Math.min(26, (26 * flow.amount) / stolen))}
+                strokeWidth={Math.max(4, Math.min(26, (26 * flow.amount) / base))}
               />
             );
           })}

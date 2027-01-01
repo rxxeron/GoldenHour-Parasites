@@ -1,3 +1,4 @@
+import { Component, type ReactNode } from "react";
 import { Activity } from "./admin/Activity";
 import { Banks } from "./admin/Banks";
 import { CostsPage } from "./admin/CostsPage";
@@ -33,7 +34,13 @@ export function App() {
   if (!me) return null;
 
   async function signOut() {
-    await post("/sign-out").finally(reload);
+    try {
+      await post("/sign-out");
+    } catch {
+      // Reload /me either way so the UI reflects the real session state
+    } finally {
+      await reload();
+    }
   }
 
   // The server checks the same for every request. This only decides what to show.
@@ -61,13 +68,15 @@ export function App() {
         </div>
       </header>
       <main>
-        {!isOpen ? (
-          <Closed me={me} onCheckAgain={reload} />
-        ) : current === "cases" && item ? (
-          <CasePage key={item} caseKey={item} />
-        ) : (
-          <Page />
-        )}
+        <ErrorBoundary>
+          {!isOpen ? (
+            <Closed me={me} onCheckAgain={reload} />
+          ) : current === "cases" && item && /^\d+$/.test(item) ? (
+            <CasePage key={item} caseKey={item} />
+          ) : (
+            <Page />
+          )}
+        </ErrorBoundary>
       </main>
     </BankNames>
   );
@@ -108,4 +117,29 @@ function Message({ look, title, text, onCheckAgain }: MessageProps) {
       </button>
     </section>
   );
+}
+
+class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (this.state.failed) {
+      return (
+        <Message
+          look="red"
+          title="Something went wrong"
+          text="This view hit an unexpected error."
+          onCheckAgain={() => {
+            this.setState({ failed: false });
+            window.location.reload();
+          }}
+        />
+      );
+    }
+    return this.props.children;
+  }
 }

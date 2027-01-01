@@ -9,7 +9,7 @@ interface OfRun {
 export function useRun<T extends OfRun>(rows: T[] = []) {
   const [chosen, setChosen] = useState<number>();
   const runs = [...new Map(rows.map((row) => [row.run_key, row.run_id]))].sort(([a], [b]) => b - a);
-  const current = chosen ?? runs[0]?.[0];
+  const current = runs.some(([key]) => key === chosen) ? chosen : runs[0]?.[0];
   const picker = runs.length > 1 && (
     <label className="line">
       Run
