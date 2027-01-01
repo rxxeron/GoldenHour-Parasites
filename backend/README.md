@@ -14,7 +14,7 @@ You need Docker and [uv](https://docs.astral.sh/uv/).
    ```
 
 2. Open http://localhost:12027 and register the team with the address `http://host.docker.internal:9000/events`.
-3. Copy `.env.example` to `.env` and paste your key into `CITY_KEY`. For the [portal](../frontend/README.md), choose an `ADMIN_EMAIL` and `ADMIN_PASSWORD` too.
+3. Copy `.env.example` to `.env` and paste your keys into `CITY_KEY` and `GEMINI_API_KEY`. The Modal settings are optional. For the [portal](../frontend/README.md), choose an `ADMIN_EMAIL` and `ADMIN_PASSWORD` too.
 4. In this folder:
 
    ```
@@ -24,6 +24,26 @@ You need Docker and [uv](https://docs.astral.sh/uv/).
 5. On the dashboard, press "Check connection" and start `test-1`.
 
 Tests: `uv run pytest`. They use their own database on the same server.
+
+## Try the models
+
+`scripts/try_models.py` sends Gemini and our Modal model the same Bangla and Banglish messages, a scanned PDF and 20 calls at once. It makes real, paid calls.
+
+1. Create the Modal model. It costs nothing until we call it, but a Modal plan's included credits don't cover it:
+
+   ```
+   modal workspace proxy-tokens create --name goldenhour
+   modal workspace proxy-tokens allow <token id> main
+   modal endpoint create --shared --name gh-deepseek --model deepseek-ai/DeepSeek-V4.1-Flash-1214
+   modal endpoint info gh-deepseek
+   ```
+
+2. Put the address, the token and your Gemini key into `.env`. The names are in `.env.example`.
+3. In this folder:
+
+   ```
+   uv run --script scripts/try_models.py
+   ```
 
 ## Where things are
 
