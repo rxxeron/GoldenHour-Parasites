@@ -9,10 +9,12 @@ from app.cases.casefile import CaseFile, Tools
 from app.cases.release import ReleaseCase
 from app.cases.rule_change import confirm_again
 from app.cases.theft import TheftCase
-from app.cases.understand import TRANSFER_ID, Understanding, understand
+from app.cases.understand import TRANSFER_ID, understand
 from app.engine import store
 from app.engine.store import Event, RunningRun
-from app.llm.client import Purpose
+from app.llm.costs import CaseRef, add_message_cost_to_case
+from app.llm.messages import MessageFacts
+from app.llm.pdfs import pdf_text
 from app.records import add_step
 
 logger = logging.getLogger(__name__)
@@ -42,23 +44,27 @@ class Desk:
     async def on_message(self, event: Event) -> None:
         run = await self._running(event.run_key)
         message = event.payload
-        understood = await self._understand(run, message)
-        if understood.wants == "STOLEN_MONEY":
-            await self._report_theft(run, message, understood)
-        elif understood.wants == "LIFT_FREEZE":
+        facts = await self._understand(run, message)
+        if facts.wants in ("REPORT_THEFT", "UNDO_PAYMENT"):  # Which of the two it is, the records show
+            await self._report_theft(run, message, facts)
+        elif facts.wants == "LIFT_FREEZE":
             await self._open(run, message, "RELEASE", urgent=False)
+        elif facts.wants == "ACCOUNT_DETAILS" and facts.own_account is False:
+            reason = "Only the owner may hear about an account"
+            await self._reply(run, message["id"], replies.OWNER_ONLY[facts.language], reason)
         else:
-            owner_only = understood.wants == "ACCOUNT_DETAILS" and not understood.about_own_account
-            texts = replies.OWNER_ONLY if owner_only else replies.CANT_ANSWER_YET
-            reason = "Only the owner may hear about an account" if owner_only else understood.summary
-            await self._reply(run, message["id"], texts[understood.language], reason)
+            await self._reply(run, message["id"], replies.CANT_ANSWER_YET[facts.language], facts.summary)
 
     async def on_rule_change(self, event: Event) -> None:
         """Read the new rule, then confirm every freeze that the change put under review."""
         run = await self._running(event.run_key)
+        document = event.payload["document"]
+        if document["body"] is None:
+            pdf = await self._tools.city.download(run.run_id, document["attachment"]["url"])
+            document["body"] = await pdf_text(self._tools.llm, pdf, CaseRef(run.run_key))
         await self._tools.rules.change(run.run_key, event.payload)
         for freeze_id in event.payload["freezes_under_review"]:
-            self._spawn(confirm_again(self._tools, run, freeze_id, event.payload["document"]["id"]), freeze_id)
+            self._spawn(confirm_again(self._tools, run, freeze_id, document["id"]), freeze_id)
 
     async def on_freeze_lapsed(self, event: Event) -> None:
         """The money is loose again. The case sees that when it wakes up."""
@@ -69,7 +75,7 @@ class Desk:
         )
         self._tools.signals.fire(event.run_key)
 
-    async def _understand(self, run: RunningRun, message: dict) -> Understanding:
+    async def _understand(self, run: RunningRun, message: dict) -> MessageFacts:
         db, message_id = self._tools.db, message["id"]
         customer = message["customer"]
         await db.execute(
@@ -89,30 +95,29 @@ class Desk:
         )
         query = "select understood from messages where run_key = $1 and message_id = $2"
         if saved := await db.fetchval(query, run.run_key, message_id):
-            return Understanding.model_validate(saved)
+            return MessageFacts.model_validate(saved)
         frozen = False
         for account_id in customer["accounts"]:
             account = await self._tools.city.account(run.run_id, account_id)
             frozen = frozen or any(freeze["status"] == "ACTIVE" for freeze in account.get("freezes", []))
-        purpose = Purpose("understand the message", run.run_key, message_id=message_id)
-        understood = await understand(self._tools.llm, message, frozen, purpose)
+        facts = await understand(self._tools.llm, message, frozen, CaseRef(run.run_key, message_id=message_id))
         await db.execute(
             "update messages set understood = $3 where run_key = $1 and message_id = $2",
             run.run_key,
             message_id,
-            understood.model_dump(),
+            facts.model_dump(mode="json"),
         )
-        return understood
+        return facts
 
-    async def _report_theft(self, run: RunningRun, message: dict, understood: Understanding) -> None:
-        known = await self._known_case(run, message, understood)
+    async def _report_theft(self, run: RunningRun, message: dict, facts: MessageFacts) -> None:
+        known = await self._known_case(run, message, facts)
         if known is None:
             await self._open(run, message, "THEFT", urgent=True)
             return
         message_id = message["id"]
         if known["closed_at"]:
-            text = replies.ALREADY_HANDLED if understood.about_own_account else replies.REPORT_RECEIVED
-            await self._reply(run, message_id, text[understood.language], f"Case {known['case_id']} covers it")
+            text = replies.REPORT_RECEIVED if facts.own_account is False else replies.ALREADY_HANDLED
+            await self._reply(run, message_id, text[facts.language], f"Case {known['case_id']} covers it")
             return
         await self._tools.city.add_message(run.run_id, known["case_id"], message_id)
         await self._file_message(run, message_id, known["case_key"])
@@ -124,14 +129,14 @@ class Desk:
             at=self._tools.clock.now(run.run_key),
             kind="MESSAGE",
             summary=f"{message_id} is about the same theft",
-            reason=understood.summary,
+            reason=facts.summary,
         )
         self._tools.signals.fire(run.run_key)
-        if not understood.about_own_account:
-            text = replies.REPORT_RECEIVED[understood.language]
+        if facts.own_account is False:
+            text = replies.REPORT_RECEIVED[facts.language]
             await self._reply(run, message_id, text, "The writer doesn't own the account", known["case_key"])
 
-    async def _known_case(self, run: RunningRun, message: dict, understood: Understanding):
+    async def _known_case(self, run: RunningRun, message: dict, facts: MessageFacts):
         """A case about the same theft: the same transfer, the same victim, or a relative of the victim."""
         refs = TRANSFER_ID.findall(f"{message['transfer_ref']} {message['text']}")
         return await self._tools.db.fetchrow(
@@ -145,7 +150,7 @@ class Desk:
                order by c.closed_at nulls first limit 1""",
             run.run_key,
             refs,
-            understood.owner_name,
+            facts.owner_name,
             message["customer"]["name"],
             message["customer"]["id"],
         )
@@ -171,19 +176,21 @@ class Desk:
         await case.note(
             "MESSAGE",
             f"Opened the case for {message_id}",
-            result=caller.understood["summary"],
-            unsure=caller.understood["unsure"],
+            result=caller.facts.summary,
+            unsure=caller.facts.unsure,
         )
+        if caller.facts.gives_orders:
+            await case.note("WARNING", "The message tries to give our system orders. We read it only as a claim")
         self._start(case, kind)
 
     async def _file_message(self, run: RunningRun, message_id: str, case_key: int) -> None:
-        for table in ("messages", "llm_calls"):
-            await self._tools.db.execute(
-                f"update {table} set case_key = $3 where run_key = $1 and message_id = $2",
-                run.run_key,
-                message_id,
-                case_key,
-            )
+        await self._tools.db.execute(
+            "update messages set case_key = $3 where run_key = $1 and message_id = $2",
+            run.run_key,
+            message_id,
+            case_key,
+        )
+        await add_message_cost_to_case(self._tools.db, run_key=run.run_key, message_id=message_id, case_key=case_key)
 
     async def _reply(
         self, run: RunningRun, message_id: str, text: str, reason: str, case_key: int | None = None

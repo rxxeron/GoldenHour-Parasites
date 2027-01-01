@@ -122,20 +122,6 @@ create table if not exists rule_changes (
     primary key (run_key, document)
 );
 
--- What each LLM call cost. A case's cost is the sum of its calls.
-create table if not exists llm_calls (
-    call_key   bigint generated always as identity primary key,
-    run_key    bigint not null references runs,
-    case_key   bigint references cases,
-    message_id text,
-    purpose    text not null,
-    model      text not null,
-    tokens_in  int not null,
-    tokens_out int not null,
-    cost_usd   numeric(12, 6) not null,
-    called_at  timestamptz not null default now()
-);
-
 -- Freezes that our requests made.
 create table if not exists freezes (
     run_key    bigint not null references runs,

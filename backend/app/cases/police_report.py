@@ -1,59 +1,42 @@
 """Reads a police report, and checks it against the bank's records."""
 
-from io import BytesIO
-from itertools import islice
-
-import pypdfium2
-from pydantic import BaseModel
-
 from app.cases.casefile import CaseFile
 from app.engine.ledger import Transfer
-from app.llm.client import LlmUnavailable
-
-MOST_PAGES = 3
-PAGE_SCALE = 2  # 144 dots per inch
-
-TASK = "This file should be a police report (GD copy) about stolen money. Give the amount and the transaction id on it."
-
-
-class PoliceReport(BaseModel):
-    is_police_report: bool
-    amount: int | None  # Taka
-    transaction_id: str | None
+from app.llm.client import LLMError
+from app.llm.pdfs import read_pdf
 
 
 async def check_police_report(case: CaseFile, files: tuple[dict, ...], stolen: list[Transfer]) -> str | None:
-    """The id of the file whose amount or transaction fits our records."""
+    """The id of the file that fits our records: the same transaction, or the same amount.
+
+    One of the two is enough, because models misread digits on scans. A difference is saved as a doubt.
+    """
     for file in files:
-        pdf = await case.tools.city.file(case.run.run_id, file["id"])
         try:
-            report = await case.tools.llm.read(
-                PoliceReport, TASK, file["name"], case.purpose("read the police report"), _page_images(pdf)
+            facts = await read_pdf(
+                case.tools.llm, await case.tools.city.download(case.run.run_id, file["url"]), case.ref
             )
-        except LlmUnavailable:
+        except LLMError:
             # The bank checks the report as well, and waiting would lose the money for certain
             await case.note("FILE", f"Could not read {file['id']}", unsure="Whether the police report fits our records")
             return file["id"]
-        fits = report.transaction_id in {theft.ref for theft in stolen} or report.amount == sum(
-            theft.amount for theft in stolen
-        )
+        refs = {payment.transfer_id for payment in facts.payments} & {theft.ref for theft in stolen}
+        amounts = {payment.amount for payment in facts.payments}
+        same_amount = bool(amounts & {sum(theft.amount for theft in stolen), *(theft.amount for theft in stolen)})
+        doubt = None
+        if refs and not same_amount:
+            doubt = "The amount on the report looks different. It can be a misread digit, and the transaction fits"
+        elif same_amount and not refs:
+            doubt = "The report shows no transaction that we know, but the amount fits"
+        fits = bool(refs) or same_amount
         await case.note(
             "FILE",
             f"Read the police report {file['id']}",
-            result=f"{report.amount or '?'} Tk, {report.transaction_id or 'no transaction id'}",
+            result=facts.summary,
             reason="It fits the bank's records" if fits else "It doesn't fit the bank's records",
             evidence=[file["id"]],
+            unsure="; ".join(filter(None, [doubt, facts.unreadable])) or None,
         )
         if fits:
             return file["id"]
     return None
-
-
-def _page_images(pdf: bytes) -> list[bytes]:
-    """Reports are often photos, so the LLM looks at the pages."""
-    images = []
-    for page in islice(pypdfium2.PdfDocument(pdf), MOST_PAGES):
-        image = BytesIO()
-        page.render(scale=PAGE_SCALE).to_pil().save(image, format="PNG")
-        images.append(image.getvalue())
-    return images

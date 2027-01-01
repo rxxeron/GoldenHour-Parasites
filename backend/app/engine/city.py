@@ -49,8 +49,9 @@ class City:
     async def transfers_of(self, run_id: str, account_id: str) -> list[dict]:
         return (await self._send(run_id, "GET", f"/runs/{run_id}/accounts/{account_id}/transfers"))["transfers"]
 
-    async def file(self, run_id: str, file_id: str) -> bytes:
-        return (await self._request(run_id, "GET", f"/runs/{run_id}/files/{file_id}")).content
+    async def download(self, run_id: str, url: str) -> bytes:
+        """A PDF, from the `url` that the city gave with it."""
+        return (await self._request(run_id, "GET", url.removeprefix("/v1"))).content
 
     async def reply(self, run_id: str, message_id: str, text: str) -> None:
         await self._send(run_id, "POST", f"/runs/{run_id}/messages/{message_id}/reply", {"message": text})

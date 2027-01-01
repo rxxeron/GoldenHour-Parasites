@@ -3,8 +3,9 @@
 These texts are fixed, so that no reply can leak another person's name, balance or account (CN-02).
 """
 
-from app.cases.understand import Language
+from typing import Literal
 
+Language = Literal["BANGLA", "BANGLISH", "ENGLISH"]
 Texts = dict[Language, str]
 
 RECOVERED: Texts = {
