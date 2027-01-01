@@ -4,7 +4,7 @@ from pydantic import BaseModel
 
 from app.cases import replies
 from app.cases.casefile import Answer, Caller, CaseFile
-from app.cases.suspicion import Assessment, Verdict, assess
+from app.cases.suspicion import Assessment, Sign, Verdict, assess
 from app.engine.ledger import Account, Entry, Freeze
 from app.llm.client import LLMError
 from app.rules.library import ORDINARY_ACTIVITY
@@ -70,15 +70,18 @@ class ReleaseCase:
         """None when the money was released."""
         case = self._case
         statement = await case.ledger.statement(account.id)
-        payment = next((e for e in reversed(statement) if e.incoming and e.amount >= freeze.amount), None)
+        payment = await self._frozen_payment(account, freeze, statement)
         if payment is None:
             return "no payment of that size reached the account"
         usual = ORDINARY_ACTIVITY[account.bank].get(account.type)
-        assessment = assess(account, statement, payment.ref, usual, case.now)
+        signs = assess(account, statement, payment.ref, usual, case.now).signs
+        if theft := await self._theft_that_brought(payment, account):
+            signs += (Sign(2, f"case {theft} traced stolen money to this account"),)
+        assessment = Assessment(account.id, signs)
         fits, why = await self._story_fits(source, payment, statement)
         rule = await case.tools.rules.release_rule(case.run.run_key, account.bank, case.now)
         evidence = [payment.ref, account.id, *([source.evidence_id] if source else [])]
-        release = fits and assessment.verdict is not Verdict.CRIMINAL
+        release = fits and assessment.verdict is Verdict.HONEST  # A good story alone never frees money
         await case.note(
             "DECISION",
             f"{'Release' if release else 'Keep'} the freeze of {freeze.amount:,} Tk in {account.id}",
@@ -104,6 +107,30 @@ class ReleaseCase:
             evidence=evidence,
         )
         return None if result["status"] == "ACCEPTED" else f"the bank refused: {result['reason']}"
+
+    async def _frozen_payment(self, account: Account, freeze: Freeze, statement: list[Entry]) -> Entry | None:
+        """For our own freeze, the payment that the theft case traced. Otherwise the last one that is big enough."""
+        traced = await self._case.tools.db.fetchval(
+            """select m.ref from freezes f join movements m on m.case_key = f.case_key and m.to_account = f.account_id
+               where f.run_key = $1 and f.freeze_id = $2 order by m.at limit 1""",
+            self._case.run.run_key,
+            freeze.id,
+        )
+        arrivals = [entry for entry in reversed(statement) if entry.incoming]
+        if traced:
+            return next((entry for entry in arrivals if entry.ref == traced), None)
+        return next((entry for entry in arrivals if entry.amount >= freeze.amount), None)
+
+    async def _theft_that_brought(self, payment: Entry, account: Account) -> str | None:
+        """The theft case in which this payment carried stolen money, unless we found that it was no theft."""
+        return await self._case.tools.db.fetchval(
+            """select c.case_id from movements m join cases c using (case_key)
+               where c.run_key = $1 and m.ref = $2 and m.to_account = $3 and c.outcome is distinct from 'REJECTED'
+               limit 1""",
+            self._case.run.run_key,
+            payment.ref,
+            account.id,
+        )
 
     async def _story_fits(self, source: Answer | None, payment: Entry, statement: list[Entry]) -> tuple[bool, str]:
         if source is None:
