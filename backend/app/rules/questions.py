@@ -145,10 +145,13 @@ def _fraud_desk_documents(changes: list[asyncpg.Record]) -> set[str]:
     return found
 
 
+MAX_NOTICES_IN_QA = 25
+
+
 async def _notices(db: asyncpg.Pool, bank: str) -> list[Source]:
     return [
         Source(f"notice {notice.notice_key}", notice.title, f"{notice.written_at:%Y-%m-%d}", notice.body)
-        for notice in await current_notices(db, bank)
+        for notice in (await current_notices(db, bank))[:MAX_NOTICES_IN_QA]
     ]
 
 

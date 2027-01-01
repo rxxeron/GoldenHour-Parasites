@@ -368,3 +368,61 @@ async def test_desk_retries_failed_case_work_until_it_completes(monkeypatch):
     desk._start(fake_case, "THEFT")
     await asyncio.gather(*list(desk._work))
     assert attempts == 3
+
+
+async def test_correction_verdict_requires_assess_step_with_pattern_and_hides_unopenable_outcome(db):
+    from app.portal import corrections as portal_corrections
+    from app.portal import money_map
+    from app.portal.setup import prepare_portal
+
+    await prepare_portal(db)
+    await db.execute("truncate portal_users restart identity cascade")
+    user_key = await db.fetchval(
+        """insert into portal_users (email, password_hash, role, bank, approved_at)
+           values ('guard@bcb.test', 'x:y', 'OFFICER', 'BCB', now()) returning user_key"""
+    )
+    run_key = await db.fetchval("insert into runs (city_url, run_id) values ('http://city', 'R-G') returning run_key")
+    c_bcb = await db.fetchval(
+        """insert into cases (run_key, case_id, bank, customer_id, kind, stolen_amount, outcome, opened_at)
+           values ($1, 'C-1', 'BCB', 'U1', 'THEFT', 20000, 'RECOVERED', '2027-01-01T10:00:00Z') returning case_key""",
+        run_key,
+    )
+    c_sky = await db.fetchval(
+        """insert into cases (run_key, case_id, bank, customer_id, kind, stolen_amount, outcome, opened_at)
+           values ($1, 'C-2', 'SKY', 'U2', 'THEFT', 20000, 'LOST', '2027-01-01T10:01:00Z') returning case_key""",
+        run_key,
+    )
+    freeze_step = await db.fetchval(
+        """insert into steps (run_key, case_key, at, kind, summary)
+           values ($1, $2, '2027-01-01T10:02:00Z', 'FREEZE', 'Froze NB-1') returning step_key""",
+        run_key,
+        c_bcb,
+    )
+    with pytest.raises(ValueError):
+        await portal_corrections.add_correction(
+            db, bank="BCB", user_key=user_key, case_key=c_bcb, step_key=freeze_step, why="bad", should_be="HONEST"
+        )
+    # Free-text note (should_be=None) is still allowed on any visible step.
+    note = await portal_corrections.add_correction(
+        db, bank="BCB", user_key=user_key, case_key=c_bcb, step_key=freeze_step, why="note only", should_be=None
+    )
+    assert note is not None and note.should_be is None
+
+    # Linked third-party case with can_open=False hides outcome.
+    await db.execute(
+        """insert into movements (case_key, ref, at, amount, from_account, to_account, to_bank)
+           values ($1, 'TX-1', '2027-01-01T10:01:00Z', 20000, 'BC-1', 'NB-9', 'NEON'),
+                  ($2, 'TX-2', '2027-01-01T10:02:00Z', 20000, 'SK-1', 'NB-9', 'NEON')""",
+        c_bcb,
+        c_sky,
+    )
+    await db.execute(
+        """insert into steps (run_key, case_key, at, kind, summary, result, evidence)
+           values ($1, $2, '2027-01-01T10:03:00Z', 'ASSESS', 'NB-9', 'CRIMINAL (score 4)', array['TX-1', 'NB-9'])""",
+        run_key,
+        c_bcb,
+    )
+    linked = await money_map.linked_cases_for(db, c_bcb, "BCB")
+    assert len(linked) == 1
+    assert linked[0].can_open is False
+    assert linked[0].outcome is None

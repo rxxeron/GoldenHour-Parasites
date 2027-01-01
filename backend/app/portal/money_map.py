@@ -140,7 +140,10 @@ async def linked_cases_for(db: asyncpg.Pool, case_key: int, bank: str) -> list[L
         case_key,
         bank,
     )
-    return [LinkedCase(**row) for row in rows]
+    return [
+        LinkedCase(**{**row, "outcome": row["outcome"] if row["can_open"] else None})
+        for row in rows
+    ]
 
 
 async def list_linked_clusters(db: asyncpg.Pool, bank: str) -> list[LinkedCluster]:
@@ -200,7 +203,7 @@ async def list_linked_clusters(db: asyncpg.Pool, bank: str) -> list[LinkedCluste
                 run_id=row["run_id"],
                 bank=row["bank"],
                 stolen_amount=row["stolen_amount"],
-                outcome=row["outcome"],
+                outcome=row["outcome"] if row["can_open"] else None,
                 opened_at=row["opened_at"],
                 shared_accounts=[row["account_id"]],
                 can_open=row["can_open"],
