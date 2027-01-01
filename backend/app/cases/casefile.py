@@ -6,6 +6,7 @@ restart the function simply runs again: requests that were already made return t
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -28,6 +29,7 @@ from app.rules.finder import RuleBook
 logger = logging.getLogger(__name__)
 
 CLOSE_BEFORE_END = timedelta(minutes=2)
+LOOK_AGAIN = 2  # City minutes between looks when nothing happens
 
 
 @dataclass(frozen=True)
@@ -73,7 +75,9 @@ class HeldMoney:
     amount: int
     kind: str
     status: str
+    basis: str  # The document that allows it
     since: datetime
+    renewed_at: datetime
 
 
 class CaseFile:
@@ -124,6 +128,22 @@ class CaseFile:
         """Until something happens in the city, or the time is up."""
         seconds = self.tools.clock.real_seconds(self.run.run_key, min(minutes, self.minutes_left))
         await self.tools.signals.wait(self.run.run_key, max(seconds, 0.2))
+
+    async def sleep(self, minutes: float) -> None:
+        await asyncio.sleep(self.tools.clock.real_seconds(self.run.run_key, minutes))
+
+    async def sent_request(self, name: str) -> dict | None:
+        """The request we already made under this name, perhaps before a restart."""
+        return await self.tools.db.fetchval(
+            "select request from actions where case_key = $1 and name = $2", self.key, name
+        )
+
+    async def next_name(self, request: str) -> str:
+        """A new name for a request that we repeat on purpose, such as a renewal."""
+        made = await self.tools.db.fetchval(
+            "select count(*) from actions where case_key = $1 and starts_with(name, $2)", self.key, f"{request} #"
+        )
+        return f"{request} #{made + 1}"
 
     # Requests
 
@@ -237,7 +257,7 @@ class CaseFile:
             **details,
         )
 
-    async def save_theft(self, stolen: list[Transfer]) -> None:
+    async def save_theft(self, stolen: Sequence[Transfer]) -> None:
         await self.tools.db.execute(
             "update cases set stolen_refs = $2, stolen_amount = $3 where case_key = $1",
             self.key,
@@ -248,19 +268,22 @@ class CaseFile:
     async def save_movements(self, movements: list[Movement]) -> None:
         await self.tools.db.executemany(
             """insert into movements (case_key, ref, at, amount, from_account, to_account, to_bank)
-               values ($1, $2, $3, $4, $5, $6, $7) on conflict (case_key, ref) do update set amount = excluded.amount""",
+               values ($1, $2, $3, $4, $5, $6, $7)
+               on conflict (case_key, ref) do update set amount = excluded.amount""",
             [
                 (self.key, move.ref, move.at, move.amount, move.from_account, move.to_account, move.to_bank)
                 for move in movements
             ],
         )
 
-    async def save_freeze(self, held: HeldMoney, basis: str) -> None:
+    async def save_freeze(self, held: HeldMoney) -> None:
         await self.tools.db.execute(
-            """insert into freezes (run_key, freeze_id, case_key, bank, account_id, amount, kind, status, basis, since)
-               values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            """insert into freezes (run_key, freeze_id, case_key, bank, account_id, amount, kind, status, basis, since,
+                                    renewed_at)
+               values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                on conflict (run_key, freeze_id) do update
-               set amount = excluded.amount, kind = excluded.kind, status = excluded.status, basis = excluded.basis""",
+               set amount = excluded.amount, kind = excluded.kind, status = excluded.status, basis = excluded.basis,
+                   renewed_at = excluded.renewed_at""",
             self.run.run_key,
             held.freeze_id,
             self.key,
@@ -269,14 +292,15 @@ class CaseFile:
             held.amount,
             held.kind,
             held.status,
-            basis,
+            held.basis,
             held.since,
+            held.renewed_at,
         )
 
     async def held_money(self) -> list[HeldMoney]:
         """This case's freezes that still hold money."""
         rows = await self.tools.db.fetch(
-            """select freeze_id, account_id, bank, amount, kind, status, since from freezes
+            """select freeze_id, account_id, bank, amount, kind, status, basis, since, renewed_at from freezes
                where case_key = $1 and status in ('ACTIVE', 'UNDER_REVIEW')""",
             self.key,
         )

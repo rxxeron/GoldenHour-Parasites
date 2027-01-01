@@ -1,0 +1,110 @@
+"""The routes that the front end calls."""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import AfterValidator, BaseModel, Field
+
+from app.portal import accounts, banks, notices
+from app.portal.access import COOKIE, ActiveOfficer, Database, SignedIn, admin
+
+
+def _plain_email(email: str) -> str:
+    return email.strip().lower()
+
+
+Email = Annotated[str, Field(max_length=200, pattern=r"^\s*[^@\s]+@[^@\s]+\s*$"), AfterValidator(_plain_email)]
+
+
+class SignIn(BaseModel):
+    email: Email
+    password: str = Field(max_length=200)
+
+
+class SignUp(BaseModel):
+    email: Email
+    password: str = Field(min_length=10, max_length=200)
+    bank: str
+
+
+router = APIRouter(prefix="/api")
+admin_router = APIRouter(prefix="/admin", dependencies=[Depends(admin)])
+
+
+@router.get("/banks")
+async def list_bank_names(db: Database) -> dict[str, str]:
+    """For the sign-up form, so it needs no sign-in."""
+    return await banks.bank_names(db)
+
+
+@router.post("/sign-up", status_code=201)
+async def sign_up(form: SignUp, db: Database) -> None:
+    if form.bank not in await banks.bank_names(db):
+        raise HTTPException(422, "There is no such bank.")
+    if not await accounts.add_officer(db, form.email, form.password, form.bank):
+        raise HTTPException(409, "This email already has an account.")
+
+
+@router.post("/sign-in", status_code=204)
+async def sign_in(form: SignIn, db: Database, request: Request, response: Response) -> None:
+    token = await accounts.open_session(db, form.email, form.password)
+    if token is None:
+        raise HTTPException(401, "The email or password is wrong.")
+    response.set_cookie(
+        COOKIE,
+        token,
+        max_age=int(accounts.SESSION_LENGTH.total_seconds()),
+        httponly=True,
+        samesite="strict",
+        # Online, a proxy handles https and tells us so in this header.
+        secure=request.headers.get("x-forwarded-proto", request.url.scheme) == "https",
+    )
+
+
+@router.post("/sign-out", status_code=204)
+async def sign_out(db: Database, request: Request, response: Response) -> None:
+    if token := request.cookies.get(COOKIE):
+        await accounts.close_session(db, token)
+    response.delete_cookie(COOKIE)
+
+
+@router.get("/me")
+async def who_am_i(user: SignedIn) -> accounts.User:
+    """Works before approval too, so the page can say what the officer is waiting for."""
+    return user
+
+
+@router.get("/notices")
+async def list_notices(officer: ActiveOfficer, db: Database) -> list[notices.Notice]:
+    return await notices.current_notices(db, officer.bank)
+
+
+@admin_router.get("/officers")
+async def list_officers(db: Database) -> list[accounts.Officer]:
+    return await accounts.list_officers(db)
+
+
+@admin_router.post("/officers/{user_key}/approve", status_code=204)
+async def approve_officer(user_key: int, db: Database) -> None:
+    if not await accounts.approve_officer(db, user_key):
+        raise HTTPException(404, "There is no such officer.")
+
+
+@admin_router.get("/banks")
+async def list_banks(db: Database) -> list[banks.Bank]:
+    return await banks.list_banks(db)
+
+
+@admin_router.post("/banks/{bank}/suspend", status_code=204)
+async def suspend_bank(bank: str, db: Database) -> None:
+    if not await banks.set_suspended(db, bank, True):
+        raise HTTPException(404, "There is no such bank.")
+
+
+@admin_router.post("/banks/{bank}/restore", status_code=204)
+async def restore_bank(bank: str, db: Database) -> None:
+    if not await banks.set_suspended(db, bank, False):
+        raise HTTPException(404, "There is no such bank.")
+
+
+router.include_router(admin_router)  # Last, because it copies the routes that exist by now

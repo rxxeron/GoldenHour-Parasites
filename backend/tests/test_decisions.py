@@ -2,8 +2,8 @@
 
 from datetime import date, datetime, timedelta
 
+from app.cases.search import pick_stolen
 from app.cases.suspicion import Verdict, assess
-from app.cases.theft import pick_stolen
 from app.cases.tracing import follow
 from app.engine.ledger import CASH, Account, Entry, Month, Transfer
 from app.rules.library import FREEZE_RULES, ORDINARY_ACTIVITY
