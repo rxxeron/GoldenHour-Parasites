@@ -5,7 +5,10 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from app.cases.casefile import Tools
 from app.cases.desk import Desk
@@ -81,7 +84,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await db.close()
 
 
+async def _hide_validation_input(_request: Request, error: RequestValidationError) -> JSONResponse:
+    """Never echo submitted values (like passwords or keys) back in a 422 response."""
+    cleaned = [{k: v for k, v in item.items() if k not in ("input", "ctx")} for item in error.errors()]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(cleaned)})
+
+
 app = FastAPI(title="Golden Hour", lifespan=lifespan)
+app.add_exception_handler(RequestValidationError, _hide_validation_input)
 app.include_router(event_api)
 app.include_router(portal_api)
 

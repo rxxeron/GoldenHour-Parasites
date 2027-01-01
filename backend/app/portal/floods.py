@@ -8,6 +8,7 @@ from fastapi import HTTPException, Request
 from app.portal import passwords
 
 MOST_TRIES = 20
+MOST_EMAIL_TRIES = 10
 WINDOW = 60.0  # seconds
 MOST_ADDRESSES = 10_000  # Forget old ones above this, so that a flood can't fill the memory
 
@@ -29,15 +30,40 @@ class TryLimit:
         tries.append(now)
         return True
 
+    def clear(self, address: str) -> None:
+        self._tries.pop(address, None)
+
 
 _limit = TryLimit()
+_email_limit = TryLimit(most=MOST_EMAIL_TRIES, window=WINDOW)
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "::1", "testclient"})
+
+
+def _client_address(request: Request) -> str | None:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        # Take the rightmost hop added by our proxy, so a visitor cannot spoof the left side.
+        return forwarded.split(",")[-1].strip() or None
+    if request.client and request.client.host not in _LOCAL_HOSTS:
+        return request.client.host
+    return None
 
 
 def not_a_flood(request: Request) -> None:
     """For the routes that check or make a password."""
-    # Online, our proxy puts the visitor's address here, and replaces whatever the visitor wrote.
-    address = request.headers.get("x-forwarded-for")
+    address = _client_address(request)
     if address and not _limit.allows(address, time.monotonic()):
-        raise HTTPException(429, "Too many tries. Wait a minute.", {"Retry-After": "60"})
+        raise HTTPException(429, "Too many tries. Wait a minute.", {"Retry-After": str(int(WINDOW))})
     if passwords.too_many_waiting():
         raise HTTPException(429, "Too many people are signing in. Try again in a moment.", {"Retry-After": "5"})
+
+
+def not_an_email_flood(email: str) -> None:
+    """Stops repeated guesses against one account, even when requests rotate IP addresses."""
+    if not _email_limit.allows(email.strip().lower(), time.monotonic()):
+        raise HTTPException(429, "Too many tries for this email. Wait a minute.", {"Retry-After": str(int(WINDOW))})
+
+
+def clear_email_flood(email: str) -> None:
+    """A valid sign-in resets the per-email counter so normal users are not locked out."""
+    _email_limit.clear(email.strip().lower())
