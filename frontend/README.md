@@ -29,3 +29,9 @@ Check the types with `npm run check`. Build with `npm run build`.
 | `src/api.ts` | Requests to the backend, and the shape of its answers |
 
 The page only hides what a person can't use. The server makes the real check, in `backend/app/portal/access.py`.
+
+## Optional tasks and how to check them
+
+- **Linked cases:** Sign in as an approved bank officer and open **Linked** in the top bar (or open any case and check the **Linked cases** panel on the right). Cases in the same run that sent stolen money to a shared criminal account are grouped together; `CASH` and accounts judged honest are never used to link cases.
+- **Money map:** Open any theft case in the bank portal to view the **Where the money went** flow diagram showing how stolen funds moved across accounts and banks, with other banks' account IDs hidden.
+- **Officer corrections:** On any case page, record a correction on a step under **What we did, step by step**, then open **Corrections** in the top bar to see all corrections recorded by your bank.

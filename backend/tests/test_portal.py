@@ -223,8 +223,11 @@ async def test_cross_bank_case_hides_home_customer_details_and_blocks_unrelated_
     )
     await db.execute(
         """insert into steps (run_key, case_key, at, kind, summary, result, reason, documents, evidence, unsure)
-           values ($1, $2, '2027-01-01T10:11:00Z', 'FREEZE', 'Froze stolen funds', 'ACCEPTED', 'Mule signs',
-                   array['NEON-CIR-1'], array['New SIM'], 'Waiting on FIR')""",
+           values
+               ($1, $2, '2027-01-01T10:11:00Z', 'FREEZE', 'Froze stolen funds', 'ACCEPTED', 'Mule signs',
+                array['NEON-CIR-1'], array['New SIM'], 'Waiting on FIR'),
+               ($1, $2, '2027-01-01T10:20:00Z', 'CLOSE', 'Closed as RECOVERED', 'Private reply', 'Home bank report',
+                '{}', '{}', null)""",
         run_key,
         case_key,
     )
@@ -247,10 +250,11 @@ async def test_cross_bank_case_hides_home_customer_details_and_blocks_unrelated_
     assert bcb_detail["message_to_caller"] == "Private reply"
     assert bcb_detail["report_to_bank"] == "Home bank report"
     assert [f["freeze_id"] for f in bcb_detail["freezes"]] == ["F-BCB"]
-    assert len(bcb_detail["steps"]) == 1
+    assert len(bcb_detail["steps"]) == 2
+    assert bcb_detail["steps"][1]["reason"] == "Home bank report"
     assert [f["freeze_id"] for f in (await bcb.get("/api/freezes")).json()] == ["F-BCB"]
 
-    # Freeze bank sees the case, its own freeze, and the steps, but no home-bank customer fields.
+    # Freeze bank sees the case, its own freeze, and the steps, but no home-bank customer fields or close report.
     neon_list = (await neon.get("/api/cases")).json()
     assert [(c["case_id"], c["role"]) for c in neon_list] == [("C-CROSS", "FREEZE_BANK")]
     neon_detail = (await neon.get(f"/api/cases/{case_key}")).json()
@@ -260,6 +264,8 @@ async def test_cross_bank_case_hides_home_customer_details_and_blocks_unrelated_
     assert neon_detail["report_to_bank"] is None
     assert [f["freeze_id"] for f in neon_detail["freezes"]] == ["F-NEON"]
     assert neon_detail["steps"][0]["documents"] == ["NEON-CIR-1"]
+    assert neon_detail["steps"][1]["result"] is None
+    assert neon_detail["steps"][1]["reason"] is None
     assert [f["freeze_id"] for f in (await neon.get("/api/freezes")).json()] == ["F-NEON"]
 
     # Unrelated bank sees nothing and gets 404.
