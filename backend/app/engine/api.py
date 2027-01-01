@@ -44,8 +44,9 @@ class CityEvent(BaseModel):
                     raise ValueError(f"RUN_STARTED requires ISO timestamp '{field}'")
                 datetime.fromisoformat(val)
             spm = extra.get("seconds_per_minute")
-            if isinstance(spm, bool) or not isinstance(spm, int) or spm <= 0:
-                raise ValueError("RUN_STARTED requires positive integer 'seconds_per_minute'")
+            # The city writes whole numbers as decimals, such as 9.0
+            if isinstance(spm, bool) or not isinstance(spm, int | float) or spm <= 0 or spm % 1:
+                raise ValueError("RUN_STARTED requires a positive whole number 'seconds_per_minute'")
         elif self.kind == "BANK_JOINED":
             for field in ("bank", "token"):
                 val = extra.get(field)
