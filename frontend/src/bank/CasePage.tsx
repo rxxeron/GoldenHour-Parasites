@@ -1,5 +1,5 @@
-import { useState } from "react";
 import type { CaseDetail } from "../api";
+import { asCaseStep, CasePipelineRibbon, FlowTimeline, ResponsibilityStrip } from "../DecisionFlow";
 import { LiveBadge } from "../LiveBadge";
 import { MoneyBar } from "../MoneyBar";
 import { MoneyMap } from "../MoneyMap";
@@ -7,14 +7,11 @@ import { LIVE, useLoaded } from "../useLoaded";
 import { clock, count, dollars, plain, taka, useBankNames } from "../words";
 import { CaseChips, caseTitle, isTheft } from "./Cases";
 import { LinkedCaseLine } from "./LinkedCases";
-import { StepRow } from "./StepRow";
+import { StepBody } from "./StepRow";
 
 export function CasePage({ caseKey }: { caseKey: string }) {
   const { data: item, error, updatedAt, reload } = useLoaded<CaseDetail>(`/cases/${caseKey}`, LIVE);
-  const [newestFirst, setNewestFirst] = useState(true);
   const names = useBankNames();
-
-  const orderedSteps = item ? (newestFirst ? [...item.steps].reverse() : item.steps) : [];
 
   return (
     <>
@@ -63,34 +60,19 @@ export function CasePage({ caseKey }: { caseKey: string }) {
           )}
           <div className="columns">
             <section className="card stack">
-              <div className="line">
-                <h2 className="grow">
-                  {newestFirst ? "What we did, newest first" : "What we did, step by step"}
-                </h2>
-                <div className="segmented" role="group" aria-label="Step order">
-                  <button
-                    type="button"
-                    className="pill"
-                    aria-pressed={newestFirst}
-                    onClick={() => setNewestFirst(true)}
-                  >
-                    Newest first
-                  </button>
-                  <button
-                    type="button"
-                    className="pill"
-                    aria-pressed={!newestFirst}
-                    onClick={() => setNewestFirst(false)}
-                  >
-                    Oldest first
-                  </button>
-                </div>
+              <div className="stack tight">
+                <h2>Decision &amp; AI flow</h2>
+                <ResponsibilityStrip />
               </div>
-              <ol className="rows">
-                {orderedSteps.map((step) => (
-                  <StepRow key={step.step_key} step={step} caseKey={item.case_key} onCorrected={reload} />
-                ))}
-              </ol>
+              <CasePipelineRibbon steps={item.steps} aiCalls={item.ai_calls} />
+              <FlowTimeline
+                steps={item.steps}
+                aiCalls={item.ai_calls}
+                defaultNewestFirst={false}
+                renderStepBody={(step) => (
+                  <StepBody step={asCaseStep(step)} caseKey={item.case_key} onCorrected={reload} />
+                )}
+              />
             </section>
             <Side item={item} />
           </div>

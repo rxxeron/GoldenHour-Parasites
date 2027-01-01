@@ -22,19 +22,40 @@ class BankActivity:
 class ActivityStep:
     step_key: int
     run_id: str
+    case_key: int | None
     case_id: str | None
     bank: str | None
     at: datetime
+    recorded_at: datetime
     kind: str
     summary: str
     result: str | None
+    reason: str | None
+    documents: list[str]
+    evidence: list[str]
     unsure: str | None
+
+
+@dataclass(frozen=True)
+class ActivityAiCall:
+    call_key: int
+    run_id: str | None
+    case_key: int | None
+    case_id: str | None
+    bank: str | None
+    at: datetime
+    task: str
+    model: str
+    took_ms: int
+    cost_usd: float
+    error: str | None
 
 
 @dataclass(frozen=True)
 class AdminActivity:
     banks: list[BankActivity]
     recent_steps: list[ActivityStep]
+    recent_ai_calls: list[ActivityAiCall]
 
 
 @dataclass(frozen=True)
@@ -143,16 +164,27 @@ async def get_activity(db: asyncpg.Pool) -> AdminActivity:
            order by b.name"""
     )
     step_rows = await db.fetch(
-        """select s.step_key, r.run_id, c.case_id, c.bank, s.at, s.kind, s.summary, s.result, s.unsure
+        """select s.step_key, r.run_id, s.case_key, c.case_id, c.bank, s.at, s.recorded_at,
+                  s.kind, s.summary, s.result, s.reason, s.documents, s.evidence, s.unsure
            from steps s
            join runs r on r.run_key = s.run_key
            left join cases c on c.case_key = s.case_key
            order by s.recorded_at desc, s.step_key desc
-           limit 50"""
+           limit 100"""
+    )
+    ai_rows = await db.fetch(
+        """select l.call_key, r.run_id, l.case_key, c.case_id, c.bank, l.called_at as at,
+                  l.task, l.model, l.took_ms, l.cost_usd::double precision as cost_usd, l.error
+           from llm_calls l
+           left join runs r on r.run_key = l.run_key
+           left join cases c on c.case_key = l.case_key
+           order by l.called_at desc, l.call_key desc
+           limit 100"""
     )
     return AdminActivity(
         banks=[BankActivity(**row) for row in bank_rows],
         recent_steps=[ActivityStep(**row) for row in step_rows],
+        recent_ai_calls=[ActivityAiCall(**row) for row in ai_rows],
     )
 
 
