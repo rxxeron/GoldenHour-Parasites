@@ -174,3 +174,13 @@ async def test_events_rejects_out_of_range_n_and_strips_nul_bytes(monkeypatch):
         assert received == [
             {"run_id": "R-1", "n": 1, "kind": "MESSAGE", "at": "2027-01-01T00:00:00Z", "text": "hithere"}
         ]
+
+
+def test_plain_text_strips_nul_bytes_and_rejects_blank():
+    from app.portal.api import NoticeForm
+
+    form = NoticeForm(title="Hello\x00World", body="Line\x001")
+    assert form.title == "HelloWorld"
+    assert form.body == "Line1"
+    with pytest.raises(ValueError):
+        NoticeForm(title="\x00   \u00a0", body="ok")

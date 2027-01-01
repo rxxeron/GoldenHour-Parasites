@@ -3,7 +3,7 @@
 from dataclasses import replace
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import AfterValidator, BaseModel, Field
 
 from app.portal import accounts, banks, cases, corrections, documents, money_map, notices, overview
@@ -35,8 +35,11 @@ class SignUp(BaseModel):
     bank: str
 
 
+Key = Annotated[int, Path(ge=1, le=2**63 - 1)]
+
+
 def _plain_text(text: str) -> str:
-    cleaned = text.strip()
+    cleaned = text.replace("\x00", "").strip()
     if not cleaned:
         raise ValueError("must not be blank")
     return cleaned
@@ -113,7 +116,7 @@ async def add_notice(form: NoticeForm, officer: ActiveOfficer, db: Database) -> 
 
 
 @router.put("/notices/{notice_key}")
-async def replace_notice(notice_key: int, form: NoticeForm, officer: ActiveOfficer, db: Database) -> notices.Notice:
+async def replace_notice(notice_key: Key, form: NoticeForm, officer: ActiveOfficer, db: Database) -> notices.Notice:
     updated = await notices.replace_notice(db, officer.bank, officer.user_key, notice_key, form.title, form.body)
     if updated is None:
         raise HTTPException(404, "There is no such notice.")
@@ -121,7 +124,7 @@ async def replace_notice(notice_key: int, form: NoticeForm, officer: ActiveOffic
 
 
 @router.delete("/notices/{notice_key}", status_code=204)
-async def remove_notice(notice_key: int, officer: ActiveOfficer, db: Database) -> None:
+async def remove_notice(notice_key: Key, officer: ActiveOfficer, db: Database) -> None:
     if not await notices.remove_notice(db, officer.bank, notice_key):
         raise HTTPException(404, "There is no such notice.")
 
@@ -137,7 +140,7 @@ async def list_cases(officer: ActiveOfficer, db: Database) -> list[cases.CaseSum
 
 
 @router.get("/cases/{case_key}")
-async def get_case(case_key: int, officer: ActiveOfficer, db: Database) -> cases.CaseDetail:
+async def get_case(case_key: Key, officer: ActiveOfficer, db: Database) -> cases.CaseDetail:
     detail = await cases.get_case(db, officer.bank, case_key)
     if detail is None:
         raise HTTPException(404, "There is no such case.")
@@ -165,7 +168,7 @@ async def list_corrections(officer: ActiveOfficer, db: Database) -> list[correct
 
 @router.post("/cases/{case_key}/steps/{step_key}/corrections", status_code=201)
 async def add_correction(
-    case_key: int, step_key: int, form: CorrectionForm, officer: ActiveOfficer, db: Database
+    case_key: Key, step_key: Key, form: CorrectionForm, officer: ActiveOfficer, db: Database
 ) -> corrections.StepCorrection:
     saved = await corrections.add_correction(
         db,
@@ -187,7 +190,7 @@ async def list_officers(db: Database) -> list[accounts.Officer]:
 
 
 @admin_router.post("/officers/{user_key}/approve", status_code=204)
-async def approve_officer(user_key: int, db: Database) -> None:
+async def approve_officer(user_key: Key, db: Database) -> None:
     if not await accounts.approve_officer(db, user_key):
         raise HTTPException(404, "There is no such officer.")
 
