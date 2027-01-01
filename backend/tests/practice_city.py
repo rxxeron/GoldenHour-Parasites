@@ -219,6 +219,7 @@ async def write_to_us(
     *,
     opinion: float | None = 1.0,
     run_key: int | None = None,
+    advisor=None,
 ) -> int:
     """A customer writes, and we work until nothing is left to do. `opinion` is what the decision model thinks.
 
@@ -236,7 +237,7 @@ async def write_to_us(
     async def likelihood_of_theft(material, case):
         return opinion
 
-    advisor = SimpleNamespace(likelihood_of_theft=likelihood_of_theft)
+    advisor = advisor or SimpleNamespace(likelihood_of_theft=likelihood_of_theft)
     rules = await open_rule_book(db, model, api)
     desk = Desk(
         SimpleNamespace(db=db, city=api, llm=model, advisor=advisor, clock=Clock(city), signals=Signals(), rules=rules)
