@@ -17,6 +17,7 @@ from app.engine.intake import Intake
 from app.engine.signals import Signals
 from app.engine.store import Event
 from app.engine.worker import Worker
+from app.llm.advisor import Advisor
 from app.llm.client import Llm
 from app.rules.finder import RuleBook
 from app.settings import load_settings
@@ -31,8 +32,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     db = await open_pool(settings.database_url)
     city = City(settings.city_url, settings.city_key)
     llm = Llm(db, settings.models)
+    advisor = Advisor(db, settings.gemini_key)
     signals = Signals()
-    desk = Desk(Tools(db, city, llm, Clock(), signals, RuleBook(db, llm)))
+    desk = Desk(Tools(db, city, llm, advisor, Clock(), signals, RuleBook(db, llm)))
 
     async def connect_bank(event: Event) -> None:
         await city.connect_bank(event.run_id, event.payload["bank"], event.payload["token"])
@@ -62,6 +64,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await asyncio.gather(*background, return_exceptions=True)
     await desk.stop()
     await llm.close()
+    await advisor.close()
     await city.close()
     await db.close()
 

@@ -1,7 +1,7 @@
 """Finds the bank rule that is in force now, including rules that changed during the run."""
 
 import logging
-from datetime import datetime
+from datetime import date, datetime
 
 import asyncpg
 from pydantic import BaseModel
@@ -66,7 +66,7 @@ class RuleBook:
         )
 
     async def _read(self, run_key: int, bank: str, document: dict, before: FreezeRule) -> FreezeRule:
-        in_force = {"document": document["id"], "in_force_from": document["effective"]}
+        in_force = {"document": document["id"], "in_force_from": date.fromisoformat(document["effective"])}
         try:
             new = await self._llm.read(
                 ChangedRule, READ_RULE, document["body"] or "", Purpose("read a changed rule", run_key)

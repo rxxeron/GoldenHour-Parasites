@@ -24,6 +24,7 @@ SAME_ATTACK = timedelta(minutes=15)  # The crew empties an account in one go
 SIZABLE = 1_000  # Taka
 LOOK_AGAIN = 2  # City minutes between looks when nothing happens
 MOST_REQUESTS = 6  # For one account in one case
+LIKELY, UNLIKELY = 0.9, 0.1  # A second opinion between these says nothing
 SEMESTER_FEES_UNTIL = date(2027, 1, 31)  # NB-C16
 UNIVERSITY = re.compile(r"universit|college|বিশ্ববিদ্যালয়|কলেজ", re.IGNORECASE)
 RENEW_AFTER = 10  # City minutes. NB-C14 promises 30, but the city ended a freeze after 20, and renewing takes 6
@@ -68,6 +69,7 @@ class TheftCase:
         self._freezing: dict[str, asyncio.Task[None]] = {}
         self._proof: dict[str, asyncio.Task[Answer | None]] = {}
         self._police_report_id: str | None = None
+        self._advice: float | None = None
         self._victim_message = ""
 
     async def work(self) -> None:
@@ -78,6 +80,7 @@ class TheftCase:
                 return
             await self._case.save_theft(stolen)
             self._ask_for_proof(stolen)
+            self._advice = await self._second_opinion(stolen)
             await self._recover(stolen)
             await self._close(stolen)
         finally:
@@ -163,6 +166,32 @@ class TheftCase:
             self._police_report_id = await check_police_report(self._case, answer.files, stolen)
         return self._police_report_id or None
 
+    async def _second_opinion(self, stolen: list[Transfer]) -> float | None:
+        """Ask a decision model what it makes of the report. One sign among others, and never enough to freeze."""
+        case = self._case
+        records = []
+        for theft in stolen:
+            payee, payer = await case.ledger.account(theft.to_account), await case.ledger.account(theft.from_account)
+            statement = await case.ledger.statement(theft.to_account)
+            earlier = [e for e in statement if e.other == theft.from_account and e.at < theft.at]
+            usual = ", ".join(f"{month.month}: {month.money_in} Tk in" for month in payee.months[1:])
+            records.append(
+                f"{theft.at:%H:%M} {theft.amount} Tk went from the {payer.type} account to a {payee.type} account "
+                f"(owner {payee.owner or 'not shared'}, opened {payee.opened}), memo '{theft.memo}'. "
+                f"Earlier payments between the two: {len(earlier)}. The payee's earlier months: {usual or 'none'}."
+            )
+        words = " / ".join(caller.body for caller in await case.callers())
+        material = f"The caller wrote: {words}\n\nThe bank's records:\n" + "\n".join(records)
+        likelihood = await case.tools.advisor.likelihood_of_theft(material, case.purpose("second opinion"))
+        if likelihood is not None:
+            await case.note(
+                "ADVICE",
+                "Asked a decision model whether the records support a theft",
+                result=f"{likelihood:.0%} likely",
+                reason="Advice only. The bank's rule and the records decide",
+            )
+        return likelihood
+
     # Recovering the money
 
     async def _recover(self, stolen: list[Transfer]) -> None:
@@ -198,7 +227,12 @@ class TheftCase:
             usual = ORDINARY_ACTIVITY[account.bank].get(account.type)
             statement = statements[holding.account_id]
             own = assess(account, statement, holding.refs[0], usual, self._case.now)
-            signs = own.signs + self._signs_from_trail(picture, holding) + await self._semester_fee(account, statement)
+            signs = (
+                own.signs
+                + self._signs_from_trail(picture, holding)
+                + await self._semester_fee(account, statement)
+                + self._sign_from_advice(stolen, holding)
+            )
             assessment = Assessment(account.id, signs)
             picture.assessments[holding.account_id] = assessment
             await self._case.note(
@@ -218,6 +252,16 @@ class TheftCase:
         before = picture.assessments.get(brought.from_account)
         if before and before.verdict is Verdict.CRIMINAL:
             return (Sign(1, f"the money came straight on from {before.account_id}"),)
+        return ()
+
+    def _sign_from_advice(self, stolen: list[Transfer], holding: Holding) -> tuple[Sign, ...]:
+        """The opinion is about the theft itself, so it counts only for the accounts that the victim's money reached."""
+        if self._advice is None or holding.refs[0] not in {theft.ref for theft in stolen}:
+            return ()
+        if self._advice >= LIKELY:
+            return (Sign(1, f"a decision model finds the theft {self._advice:.0%} likely"),)
+        if self._advice <= UNLIKELY:
+            return (Sign(-1, f"a decision model finds the theft only {self._advice:.0%} likely"),)
         return ()
 
     async def _semester_fee(self, account: Account, statement: list[Entry]) -> tuple[Sign, ...]:

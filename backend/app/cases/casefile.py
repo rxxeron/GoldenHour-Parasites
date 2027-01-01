@@ -18,6 +18,7 @@ from app.engine.clock import Clock
 from app.engine.ledger import Ledger, Transfer
 from app.engine.signals import Signals
 from app.engine.store import RunningRun
+from app.llm.advisor import Advisor
 from app.llm.client import Llm, Purpose
 from app.records import add_step
 from app.rules.finder import RuleBook
@@ -34,6 +35,7 @@ class Tools:
     db: asyncpg.Pool
     city: City
     llm: Llm
+    advisor: Advisor
     clock: Clock
     signals: Signals
     rules: RuleBook
