@@ -75,9 +75,12 @@ async def add_correction(
     why: str,
     should_be: ShouldBe | None,
 ) -> StepCorrection | None:
-    """None when the step doesn't belong to a case visible to this bank."""
-    allowed = await db.fetchval(
-        """select true
+    """None when the step doesn't belong to a case visible to this bank.
+
+    Raises ValueError if `should_be` is attached to a non-ASSESS step or one without a pattern.
+    """
+    step = await db.fetchrow(
+        """select s.kind, s.pattern
            from steps s
            join cases c on c.case_key = s.case_key
            where s.case_key = $1 and s.step_key = $2
@@ -88,8 +91,10 @@ async def add_correction(
         step_key,
         bank,
     )
-    if not allowed:
+    if step is None:
         return None
+    if should_be is not None and (step["kind"] != "ASSESS" or not step["pattern"]):
+        raise ValueError("A verdict correction can only be added to an account assessment step.")
     row = await db.fetchrow(
         """insert into officer_corrections (step_key, bank, written_by, why, should_be)
            values ($1, $2, $3, $4, $5)

@@ -16,6 +16,9 @@ from app.rules.library import ORDINARY_ACTIVITY
 LIKELY, UNLIKELY = 0.9, 0.1  # A second opinion between these says nothing
 SEMESTER_FEES_UNTIL = date(2027, 1, 31)  # NB-C16
 UNIVERSITY = re.compile(r"universit|college|বিশ্ববিদ্যালয়|কলেজ", re.IGNORECASE)
+ACCOUNT_BEHAVIOR_SIGNS = frozenset(
+    {"LARGE_PAYMENT", "BUSIER_THAN_USUAL", "WAS_ASLEEP", "MANY_STRANGERS", "LEFT_AT_ONCE", "NEW_SIM"}
+)
 
 
 @dataclass(frozen=True)
@@ -66,6 +69,12 @@ async def look(case: CaseFile, theft: Theft, advice: float | None, notes: dict[s
         signs += await _semester_fee(case, account, statements[account_id])
         if account_id in paid_directly:  # The victim's own money came straight here
             signs += (_sign_from_report(theft.victim.facts, notes.get(account_id)), *_sign_from_advice(advice))
+        initial = Assessment(account_id, signs)
+        has_account_behavior = any(sign.name in ACCOUNT_BEHAVIOR_SIGNS for sign in signs)
+        if initial.verdict is Verdict.CRIMINAL and not has_account_behavior and not (
+            account_id in learned and learned[account_id].should_be == "CRIMINAL"
+        ):
+            signs += (Sign(-1, "the account itself shows no unusual behaviour yet"),)
         alone[account_id] = Assessment(account_id, signs)
     picture = Picture(trail, _judge_together(trail, alone))
     for holding in trail.holdings.values():

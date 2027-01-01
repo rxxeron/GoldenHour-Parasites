@@ -177,15 +177,18 @@ async def list_corrections(officer: ActiveOfficer, db: Database) -> list[correct
 async def add_correction(
     case_key: Key, step_key: Key, form: CorrectionForm, officer: ActiveOfficer, db: Database
 ) -> corrections.StepCorrection:
-    saved = await corrections.add_correction(
-        db,
-        bank=officer.bank,
-        user_key=officer.user_key,
-        case_key=case_key,
-        step_key=step_key,
-        why=form.why,
-        should_be=form.should_be,
-    )
+    try:
+        saved = await corrections.add_correction(
+            db,
+            bank=officer.bank,
+            user_key=officer.user_key,
+            case_key=case_key,
+            step_key=step_key,
+            why=form.why,
+            should_be=form.should_be,
+        )
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
     if saved is None:
         raise HTTPException(404, "There is no such step.")
     return saved
