@@ -17,9 +17,10 @@ class StoryCheck(BaseModel):
     why: str  # One English sentence
 
 
-TASK = """The owner of a bank account explains where some frozen money came from. Compare the explanation with the bank's
-records. It fits when the payer, the amount and how often they pay agree with the records. A claim such as "my salary"
-or "every month" doesn't fit when this payer never paid the account before. Small mistakes in spelling don't matter."""
+TASK = """The owner of a bank account explains where some frozen money came from. Compare the explanation with the
+bank's records. It fits when the payer, the amount and how often they pay agree with the records. A claim such as
+"my salary" or "every month" doesn't fit when this payer never paid the account before. Small mistakes in spelling
+don't matter."""
 
 
 class ReleaseCase:

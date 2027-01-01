@@ -23,6 +23,16 @@ LOST: Texts = {
     "BANGLISH": "Dukkhito, churi howa {total} taka atkano jayni. Amra dhorar agei taka shoriye fela hoyeche. Thanay GD korun ebong copy bank e din. Shob tottho bank ke janano hoyeche.",
     "ENGLISH": "We are sorry. We could not stop the {total} Tk in time. Please file a police report (GD) and give your bank a copy. Your bank has all the details.",
 }
+HELD_FOR_NOW: Texts = {
+    "BANGLA": "{held} টাকা এখন শুধু সাময়িকভাবে আটকে আছে। এটি ধরে রাখতে এখনই থানায় জিডি করে কপি ব্যাংকে দিন।",
+    "BANGLISH": "{held} taka ekhon shudhu shamoyik bhabe atke ache. Eta dhore rakhte ekhoni thanay GD kore copy bank e din.",
+    "ENGLISH": "{held} Tk is held only for now. To keep it, file a police report (GD) right away and give your bank a copy.",
+}
+SPENT_HONESTLY: Texts = {
+    "BANGLA": "আপনার অভিযোগ আমরা পেয়েছি এবং ব্যাংককে সব জানিয়েছি। টাকা এমন অ্যাকাউন্টে গেছে যা নিয়ম অনুযায়ী ফ্রিজ করা যায় না। থানায় জিডি করে কপি ব্যাংকে দিন।",
+    "BANGLISH": "Apnar obhijog amra peyechi ebong bank ke shob janiyechi. Taka emon account e geche ja niyom onujayi freeze kora jay na. Thanay GD kore copy bank e din.",
+    "ENGLISH": "We have your report and told your bank everything. The money went to an account that the rules don't let us freeze. Please file a police report (GD) and give your bank a copy.",
+}
 NOT_A_THEFT: Texts = {
     "BANGLA": "আমরা লেনদেনটি দেখেছি। ব্যাংকের রেকর্ডে এটি চুরি বলে মনে হচ্ছে না, তাই কোনো টাকা ফ্রিজ করা হয়নি। পণ্য বা পাওনা নিয়ে সমস্যা হলে যাকে টাকা দিয়েছেন তার সঙ্গে কথা বলুন। নতুন কোনো তথ্য থাকলে আবার লিখুন।",
     "BANGLISH": "Amra lenden ta dekhechi. Bank er record e eta churi mone hocche na, tai kono taka freeze kora hoyni. Ponno ba paona niye shomossa hole jake taka diyechen tar sathe kotha bolun. Notun kono tottho thakle abar likhun.",
@@ -70,9 +80,13 @@ CANT_ANSWER_YET: Texts = {
 }
 
 
-def money_result(language: Language, saved: int, total: int) -> str:
+def money_result(language: Language, saved: int, total: int, held_for_now: int = 0) -> str:
+    temporary = HELD_FOR_NOW[language].format(held=f"{held_for_now:,}")
+    if held_for_now and not saved:
+        return temporary
     texts = RECOVERED if saved >= total else PARTIAL if saved else LOST
-    return texts[language].format(saved=f"{saved:,}", total=f"{total:,}")
+    result = texts[language].format(saved=f"{saved:,}", total=f"{total:,}")
+    return f"{result} {temporary}" if held_for_now else result
 
 
 def released(language: Language, amount: int) -> str:

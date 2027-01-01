@@ -134,5 +134,6 @@ create table if not exists freezes (
     status     text not null,
     basis      text not null,                              -- the document that allows it
     since      timestamptz not null,                       -- city time
+    renewed_at timestamptz not null,                       -- city time. Only a temporary freeze is renewed
     primary key (run_key, freeze_id)
 );

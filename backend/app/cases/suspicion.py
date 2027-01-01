@@ -27,6 +27,7 @@ class Verdict(StrEnum):
 class Sign:
     weight: int  # Above zero points to the crew, below zero to an honest owner
     text: str
+    against_report: bool = False  # It speaks against the theft itself, not only for the account
 
 
 @dataclass(frozen=True)
@@ -69,7 +70,7 @@ def assess(
 def _dealings_with_payer(payment: Entry) -> list[Sign]:
     if payment.first_time:
         return [Sign(1, "the payer had never paid this account before")]
-    return [Sign(-3, "the payer and this account have dealt with each other before")]
+    return [Sign(-3, "the payer and this account have dealt with each other before", against_report=True)]
 
 
 def _size_of_payment(account: Account, payment: Entry, usual: OrdinaryActivity | None) -> list[Sign]:

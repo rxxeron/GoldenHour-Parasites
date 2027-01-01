@@ -19,7 +19,7 @@ QUESTION = {
     "instructions": "Do the bank records support that the money was taken without permission or by a trick?",
     "criteria": {
         "true_description": "The records agree with the caller, and show signs of theft.",
-        "false_description": "The records contradict the caller, or it is a quarrel over goods, or an ordinary payment.",
+        "false_description": "The records contradict the caller, or show a quarrel over goods or an ordinary payment.",
     },
 }
 
