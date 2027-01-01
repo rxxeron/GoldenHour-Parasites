@@ -7,6 +7,7 @@ from pydantic import AfterValidator, BaseModel, Field
 
 from app.portal import accounts, banks, cases, corrections, documents, money_map, notices
 from app.portal.access import COOKIE, ActiveOfficer, Database, SignedIn, admin
+from app.portal.floods import not_a_flood
 
 
 def _plain_email(email: str) -> str:
@@ -53,7 +54,7 @@ async def list_bank_names(db: Database) -> dict[str, str]:
     return await banks.bank_names(db)
 
 
-@router.post("/sign-up", status_code=201)
+@router.post("/sign-up", status_code=201, dependencies=[Depends(not_a_flood)])
 async def sign_up(form: SignUp, db: Database) -> None:
     if form.bank not in await banks.bank_names(db):
         raise HTTPException(422, "There is no such bank.")
@@ -61,7 +62,7 @@ async def sign_up(form: SignUp, db: Database) -> None:
         raise HTTPException(409, "This email already has an account.")
 
 
-@router.post("/sign-in", status_code=204)
+@router.post("/sign-in", status_code=204, dependencies=[Depends(not_a_flood)])
 async def sign_in(form: SignIn, db: Database, request: Request, response: Response) -> None:
     token = await accounts.open_session(db, form.email, form.password)
     if token is None:
