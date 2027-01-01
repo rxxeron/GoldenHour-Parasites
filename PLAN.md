@@ -47,7 +47,7 @@ Folders: `backend/app/engine`, `backend/app/cases`. Marks: fraud decisions 30, b
 8. **Close the case** with an outcome, a message in the caller's language and a report to the bank. Save every step with its time, result, reason, documents, evidence and doubts.
 9. **Restart.** Pick up unfinished work and fetch missed events.
 
-As lead: merge to `main` every hour, approve changes to shared tables, watch the email for the Evaluator URL and key, and send the form.
+As lead: merge the pull requests every hour, approve changes to shared tables, watch the email for the Evaluator URL and key, and send the form.
 
 ## Part 2: Maze, portals and deployment
 
@@ -89,6 +89,8 @@ Folders: `backend/app/rules`, `backend/app/llm`, `docs`. Marks: the right bank r
 | Table: officer corrections | Maze | Nika |
 
 Edit only your own folders. Ask Nika before changing a shared table or function.
+
+Nobody can push to `main`. Work on your own branch and open a pull request. It can merge only after the GitGuardian scan passes.
 
 ## If we run late
 

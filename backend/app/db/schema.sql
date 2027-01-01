@@ -1,0 +1,81 @@
+-- Shared tables. Ask Nika before changing one.
+-- This file runs at every start, so each statement must be safe to repeat.
+-- A column ending in _id holds the city's id, such as R-1 or K-1. One ending in _key holds our own.
+
+-- One play of a problem. The city's run_id repeats: a new Test Runner starts again from R-1.
+create table if not exists runs (
+    run_key            bigint generated always as identity primary key,
+    city_url           text not null,
+    run_id             text not null,
+    status             text not null default 'JOINING',    -- JOINING, RUNNING or ENDED
+    starts_at          timestamptz,
+    ends_at            timestamptz,
+    seconds_per_minute int,
+    created_at         timestamptz not null default now()
+);
+create index if not exists runs_by_city_id on runs (city_url, run_id, run_key desc);
+
+-- Every event the city sent, saved before we answer 200. handled_at is empty while work is left.
+create table if not exists events (
+    run_key     bigint not null references runs,
+    n           int not null,
+    kind        text not null,
+    at          timestamptz not null,                      -- city time
+    payload     jsonb not null,
+    received_at timestamptz not null default now(),
+    handled_at  timestamptz,
+    attempts    int not null default 0,
+    retry_at    timestamptz not null default now(),
+    error       text,                                      -- the last failure, for the admin panel
+    primary key (run_key, n)
+);
+create index if not exists events_waiting on events (run_key, n) where handled_at is null;
+
+-- A case we opened in the city.
+create table if not exists cases (
+    case_key          bigint generated always as identity primary key,
+    run_key           bigint not null references runs,
+    case_id           text not null,
+    bank              text not null,                       -- where the customer logged in
+    customer_id       text not null,
+    urgent            boolean not null default false,
+    unsure            text,                                -- what we could not establish
+    outcome           text,
+    message_to_caller text,
+    report_to_bank    text,
+    opened_at         timestamptz not null,
+    closed_at         timestamptz,
+    unique (run_key, case_id)
+);
+
+-- What we did and why, in order. case_key is empty for a message that needed no case.
+create table if not exists steps (
+    step_key    bigint generated always as identity primary key,
+    run_key     bigint not null references runs,
+    case_key    bigint references cases,
+    message_id  text,
+    at          timestamptz not null,                      -- city time
+    recorded_at timestamptz not null default now(),
+    kind        text not null,                             -- such as LOOKUP, ASK, DECISION, FREEZE or REPLY
+    summary     text not null,
+    result      text,
+    reason      text,
+    documents   text[] not null default '{}',
+    evidence    text[] not null default '{}',
+    unsure      text
+);
+create index if not exists steps_by_case on steps (case_key, step_key);
+
+-- Freezes that our requests made.
+create table if not exists freezes (
+    run_key    bigint not null references runs,
+    freeze_id  text not null,
+    case_key   bigint not null references cases,
+    bank       text not null,
+    account_id text not null,
+    amount     bigint not null,                            -- whole Taka
+    kind       text not null,                              -- TEMPORARY or PERMANENT
+    status     text not null,
+    basis      text not null,                              -- the document that allows it
+    primary key (run_key, freeze_id)
+);
