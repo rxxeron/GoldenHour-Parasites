@@ -12,7 +12,7 @@ from app.cases.picture import (
     Picture,
     _judge_together,
     _sign_from_advice,
-    _signs_from_report,
+    _sign_from_report,
     regrets_own_payment,
 )
 from app.cases.search import Theft
@@ -271,17 +271,14 @@ def test_picture_report_and_advice_signs():
     assert regrets_own_payment(_facts(how="WRONG_ACCOUNT")) is True
     assert regrets_own_payment(_facts(how="WAS_TRICKED")) is False
 
-    tx_with_memo = Transfer("TX-1", NOW, 10_000, "phone payment", "BC-1", "BCB", "NB-1", "NEON")
-    tx_no_memo = Transfer("TX-2", NOW, 10_000, "", "BC-1", "BCB", "NB-1", "NEON")
+    unexplained = Sign(-4, "the caller's story doesn't explain the note", against_report=True)
 
-    s_regret = _signs_from_report(_facts(how="BAD_PURCHASE"), tx_no_memo)
-    assert s_regret[0].weight == -2 and s_regret[0].against_report is True
+    regret = _sign_from_report(_facts(how="BAD_PURCHASE"), unexplained)
+    assert regret.weight == -2 and regret.against_report is True
 
-    s_memo = _signs_from_report(_facts(how="NOT_THEM"), tx_with_memo)
-    assert s_memo[0].weight == -2 and "phone payment" in s_memo[0].text
-
-    assert _signs_from_report(_facts(how="NOT_THEM"), tx_no_memo)[0].weight == 1
-    assert _signs_from_report(_facts(how="WAS_TRICKED"), tx_with_memo)[0].weight == 1
+    assert _sign_from_report(_facts(how="NOT_THEM"), unexplained) is unexplained
+    assert _sign_from_report(_facts(how="NOT_THEM"), None).weight == 1
+    assert _sign_from_report(_facts(how="WAS_TRICKED"), None).weight == 1
 
     assert _sign_from_advice(0.95)[0].weight == 1
     assert _sign_from_advice(0.05)[0].weight == -1
