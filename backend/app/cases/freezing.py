@@ -21,8 +21,11 @@ class Freezer:
 
     async def loose_in(self, account_id: str) -> int:
         """Stolen money in an account that no freeze holds yet."""
+        holding = self.picture.trail.holdings.get(account_id)
+        if holding is None:
+            return 0
         held = sum(money.amount for money in await self._case.held_money() if money.account_id == account_id)
-        return max(self.picture.trail.holdings[account_id].amount - held, 0)
+        return max(holding.amount - held, 0)
 
     async def secure(self, account_id: str) -> None:
         """Freeze what is loose, in as many requests as the bank's rule needs, and make it permanent."""
@@ -30,6 +33,7 @@ class Freezer:
         for money in await case.held_money():  # Left temporary by a restart
             if money.account_id == account_id and money.kind == "TEMPORARY":
                 await self._make_permanent(money)
+        retried_missing = False
         for number in range(1, MOST_REQUESTS + 1):
             name = f"freeze {account_id} {number}"
             # A restart can come while a request is on its way. Then that request counts, not a new calculation.
@@ -37,15 +41,17 @@ class Freezer:
             if request is None:
                 return
             result = await self._send(name, request)
+            one_request = await self._takes_one_request(account_id, request["basis"])
             if result["status"] == "ACCEPTED":
                 if result["freeze_id"] not in {money.freeze_id for money in await case.held_money()}:
                     await self._keep(request, result)
-                if await self._takes_one_request(account_id, request["basis"]):
+                if one_request:
                     return
-            elif result["reason"] == "DUPLICATE_REQUEST":
-                return
-            elif result["reason"] == "EVIDENCE_MISSING":
+            elif result["reason"] == "EVIDENCE_MISSING" and not one_request and not retried_missing:
+                retried_missing = True
                 await self._proof.statement()
+            else:
+                return
 
     async def _keep(self, request: dict, result: dict) -> None:
         account_id, now = request["account_id"], self._case.now
@@ -72,6 +78,14 @@ class Freezer:
         if amount <= 0:
             return None
         rule = await self._quickest_rule(account_id, amount)
+        if rule is None:
+            bank = self._bank_of(account_id)
+            await self._case.note(
+                "DECISION",
+                f"Cannot freeze {account_id}: {bank} has no freeze rule in force",
+                unsure=f"No freeze rule is in force at {bank} right now",
+            )
+            return None
         amount = min(amount, rule.most_per_request or amount)
         evidence = await self._evidence(rule.evidence_for(amount), account_id, amount)
         return self._request(rule, account_id, amount, evidence) if evidence else None
@@ -106,8 +120,11 @@ class Freezer:
         rules = await self._rules(self._bank_of(account_id))
         return any(rule.document == document and rule.one_request_per_case for rule in rules)
 
-    async def _quickest_rule(self, account_id: str, amount: int) -> FreezeRule:
+    async def _quickest_rule(self, account_id: str, amount: int) -> FreezeRule | None:
         """Banks can allow a freeze in more than one way. Take the one whose proof we can have first."""
+        rules = await self._rules(self._bank_of(account_id))
+        if not rules:
+            return None
 
         def minutes_to_proof(rule: FreezeRule) -> tuple[int, bool]:
             needed = rule.evidence_for(min(amount, rule.most_per_request or amount))
@@ -120,7 +137,7 @@ class Freezer:
                 wait += 5
             return wait, rule.temporary
 
-        return min(await self._rules(self._bank_of(account_id)), key=minutes_to_proof)
+        return min(rules, key=minutes_to_proof)
 
     async def _rules(self, bank: str) -> list[FreezeRule]:
         return await self._case.tools.rules.freeze_rules(self._case.run.run_key, bank, self._case.now)
@@ -160,12 +177,16 @@ class Freezer:
         needs_report = None
         while True:
             rule = await self._rule_behind(held)
+            if rule is None:
+                return
             if needs_report is None:
                 needs_report = Evidence.POLICE_REPORT in rule.evidence_to_confirm(held.amount)
             minutes = RENEW_AFTER - (case.now - held.renewed_at).total_seconds() / 60
             report = await self._proof.police_report_within(minutes) if needs_report else None
             has_ended = False
             rule = await self._rule_behind(held)  # The bank may have changed it while we waited
+            if rule is None:
+                return
             if report or not needs_report:
                 result = await self._confirm(held, rule, [report] if report else [])
                 if result["status"] == "ACCEPTED":
@@ -186,8 +207,10 @@ class Freezer:
                 return
             held = renewed
 
-    async def _rule_behind(self, held: HeldMoney) -> FreezeRule:
+    async def _rule_behind(self, held: HeldMoney) -> FreezeRule | None:
         rules = await self._rules(held.bank)
+        if not rules:
+            return None
         return next((rule for rule in rules if rule.document == held.basis), rules[0])
 
     async def _rest_until_renewal(self, held: HeldMoney) -> None:

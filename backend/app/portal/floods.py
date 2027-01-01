@@ -7,9 +7,9 @@ from fastapi import HTTPException, Request
 
 from app.portal import passwords
 
-MOST_TRIES = 15
+MOST_TRIES = 60
 MOST_EMAIL_TRIES = 10
-MOST_GLOBAL_TRIES = 25
+MOST_GLOBAL_TRIES = 200
 WINDOW = 60.0  # seconds
 MOST_ADDRESSES = 10_000  # Forget old ones above this, so that a flood can't fill the memory
 

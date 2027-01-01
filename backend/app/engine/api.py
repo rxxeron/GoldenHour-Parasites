@@ -1,10 +1,11 @@
 """The event API: the one route that the city calls."""
 
 import secrets
+from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 
 def _strip_nul(value: Any) -> Any:
@@ -18,6 +19,11 @@ def _strip_nul(value: Any) -> Any:
     return value
 
 
+def _valid_iso_datetime(value: str) -> str:
+    datetime.fromisoformat(value)
+    return value
+
+
 class CityEvent(BaseModel):
     """The fields that every event has. The others depend on its kind."""
 
@@ -26,7 +32,7 @@ class CityEvent(BaseModel):
     run_id: str = Field(min_length=1, max_length=200)
     n: int = Field(ge=0, le=2_147_483_647)
     kind: str = Field(min_length=1, max_length=100)
-    at: str = Field(min_length=1, max_length=100)
+    at: Annotated[str, Field(min_length=1, max_length=100), AfterValidator(_valid_iso_datetime)]
 
 
 def from_the_city(request: Request, authorization: Annotated[str, Header()] = "") -> None:
