@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, get } from "./api";
 
 /** Without `data` or an `error`, it is still loading. */
@@ -15,22 +15,31 @@ export const LIVE = 5_000;
 export function useLoaded<T>(path: string, every?: number): Loaded<T> {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<ApiError>();
+  const requestId = useRef(0);
 
   const reload = useCallback(async () => {
+    const id = ++requestId.current;
     try {
-      setData(await get<T>(path));
+      const next = await get<T>(path);
+      if (id !== requestId.current) return;
+      setData(next);
       setError(undefined);
     } catch (problem) {
       if (!(problem instanceof ApiError)) throw problem;
+      if (id !== requestId.current) return;
       setError(problem);
     }
   }, [path]);
 
   useEffect(() => {
+    setData(undefined);
+    setError(undefined);
     void reload();
-    if (!every) return;
-    const timer = setInterval(() => void reload(), every);
-    return () => clearInterval(timer);
+    const timer = every ? setInterval(() => void reload(), every) : undefined;
+    return () => {
+      requestId.current += 1;
+      if (timer !== undefined) clearInterval(timer);
+    };
   }, [reload, every]);
 
   return { data, error, reload };
