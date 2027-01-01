@@ -76,20 +76,21 @@ class ReleaseCase:
         payment = await self._frozen_payment(account, freeze, statement)
         if payment is None:
             return "no payment of that size reached the account"
-        usual = ORDINARY_ACTIVITY[account.bank].get(account.type)
+        usual = ORDINARY_ACTIVITY.get(account.bank, {}).get(account.type)
         signs = assess(account, statement, payment.ref, usual, case.now).signs
         if theft := await self._theft_that_brought(payment, account):
             signs += (Sign(2, f"case {theft} traced stolen money to this account"),)
         assessment = Assessment(account.id, signs)
         fits, why = await self._story_fits(source, payment, statement)
         rule = await case.tools.rules.release_rule(case.run.run_key, account.bank, case.now)
+        documents = [rule.document] if rule else []
         evidence = [payment.ref, account.id, *([source.evidence_id] if source else [])]
         release = fits and assessment.verdict is Verdict.HONEST  # A good story alone never frees money
         await case.note(
             "DECISION",
             f"{'Release' if release else 'Keep'} the freeze of {freeze.amount:,} Tk in {account.id}",
             reason=f"{why}. {assessment.reasons}",
-            documents=[rule.document],
+            documents=documents,
             evidence=evidence,
             unsure=assessment.reasons if assessment.verdict is Verdict.UNSURE else None,
         )
@@ -106,10 +107,10 @@ class ReleaseCase:
             "RELEASE",
             f"Asked {account.bank} to lift {freeze.id}",
             result=result["status"] if "reason" not in result else f"REJECTED: {result['reason']}",
-            documents=[rule.document],
+            documents=documents,
             evidence=evidence,
         )
-        return None if result["status"] == "ACCEPTED" else f"the bank refused: {result['reason']}"
+        return None if result["status"] == "ACCEPTED" else f"the bank refused: {result.get('reason', result['status'])}"
 
     async def _frozen_payment(self, account: Account, freeze: Freeze, statement: list[Entry]) -> Entry | None:
         """For our own freeze, the payment that the theft case traced. Otherwise the last one that is big enough."""

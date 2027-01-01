@@ -5,6 +5,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import timedelta
 
+import httpx
+
 from app.cases.casefile import LOOK_AGAIN, Caller, CaseFile
 from app.cases.understand import TRANSFER_ID, named_transfers
 from app.engine.city import CityError
@@ -113,7 +115,7 @@ async def _read_files(case: CaseFile, files: Iterable[dict]) -> set[str]:
         try:
             pdf = await case.tools.city.download(case.run.run_id, file["url"])
             facts = await read_pdf(case.tools.llm, pdf, case.ref)
-        except LLMError:
+        except (LLMError, CityError, httpx.HTTPError):
             continue
         await case.note(
             "FILE", f"Read {file['id']}", result=facts.summary, evidence=[file["id"]], unsure=facts.unreadable

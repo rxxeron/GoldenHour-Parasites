@@ -57,7 +57,7 @@ async def look(case: CaseFile, theft: Theft, advice: float | None, notes: dict[s
     alone, patterns, learned = {}, {}, {}
     for account_id, holding in trail.holdings.items():
         account = await case.ledger.account(account_id)
-        usual = ORDINARY_ACTIVITY[account.bank].get(account.type)
+        usual = ORDINARY_ACTIVITY.get(account.bank, {}).get(account.type)
         signs = assess(account, statements[account_id], holding.refs[0], usual, case.now).signs
         patterns[account_id] = pattern_of(account, signs)
         if lesson := find_lesson(lessons, patterns[account_id], {case_bank, account.bank}):

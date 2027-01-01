@@ -52,12 +52,16 @@ async def follow(thefts: list[Transfer], statement_of: Statement, held: Held = l
     crew works, and it keeps us from freezing money that the account owned before.
     """
     trail = Trail()
-    # What happens next: a theft itself (no account), or a payment out of an account that holds stolen money
-    coming: list[tuple[datetime, str, str, Transfer | Entry]] = [(theft.at, theft.ref, "", theft) for theft in thefts]
+    seq = 0
+    # What happens next: a theft itself (priority 0, no account), or a payment out of an account (priority 1)
+    coming: list[tuple[datetime, int, str, int, str, Transfer | Entry]] = []
+    for theft in thefts:
+        coming.append((theft.at, 0, theft.ref, seq, "", theft))
+        seq += 1
     heapq.heapify(coming)
 
     while coming:
-        at, ref, account_id, payment = heapq.heappop(coming)
+        at, _prio, ref, _seq, account_id, payment = heapq.heappop(coming)
         if isinstance(payment, Transfer):
             movement = Movement(ref, at, payment.amount, payment.from_account, payment.to_account, payment.to_bank)
         else:
@@ -74,7 +78,8 @@ async def follow(thefts: list[Transfer], statement_of: Statement, held: Held = l
             trail.holdings[movement.to_account] = Holding(movement.to_account, movement.to_bank)
             for entry in await statement_of(movement.to_account):
                 if not entry.incoming and entry.at >= at:
-                    heapq.heappush(coming, (entry.at, entry.ref, movement.to_account, entry))
+                    heapq.heappush(coming, (entry.at, 1, entry.ref, seq, movement.to_account, entry))
+                    seq += 1
         holding = trail.holdings[movement.to_account]
         holding.amount += movement.amount
         holding.refs.append(ref)

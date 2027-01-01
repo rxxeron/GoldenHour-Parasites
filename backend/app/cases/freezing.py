@@ -47,7 +47,7 @@ class Freezer:
                     await self._keep(request, result)
                 if one_request:
                     return
-            elif result["reason"] == "EVIDENCE_MISSING" and not one_request and not retried_missing:
+            elif result.get("reason") == "EVIDENCE_MISSING" and not one_request and not retried_missing:
                 retried_missing = True
                 await self._proof.statement()
             else:
@@ -192,9 +192,9 @@ class Freezer:
                 if result["status"] == "ACCEPTED":
                     await case.save_freeze(replace(held, kind="PERMANENT", basis=rule.document))
                     return
-                if result["reason"] == "POLICE_REPORT_REQUIRED":
+                if result.get("reason") == "POLICE_REPORT_REQUIRED":
                     needs_report = True
-                elif result["reason"] == "FREEZE_ENDED":
+                elif result.get("reason") == "FREEZE_ENDED":
                     has_ended = True
                 else:
                     return

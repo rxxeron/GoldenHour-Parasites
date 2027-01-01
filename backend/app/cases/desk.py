@@ -115,7 +115,9 @@ class Desk:
         frozen = False
         for account_id in customer["accounts"]:
             account = await self._tools.city.account(run.run_id, account_id)
-            frozen = frozen or any(freeze["status"] == "ACTIVE" for freeze in account.get("freezes", []))
+            frozen = frozen or any(
+                freeze.get("status") in ("ACTIVE", "UNDER_REVIEW") for freeze in account.get("freezes", [])
+            )
         facts = await understand(self._tools.llm, message, frozen, CaseRef(run.run_key, message_id=message_id))
         await db.execute(
             "update messages set understood = $3 where run_key = $1 and message_id = $2",

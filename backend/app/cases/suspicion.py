@@ -113,9 +113,12 @@ def _months_asleep(account: Account) -> int:
     """Whole months without a transfer, right before this one."""
     if len(account.months) < 2:
         return 0
-    (this_year, this_month), (last_year, last_month) = (
-        map(int, month.month.split("-")) for month in account.months[:2]
-    )
+    try:
+        (this_year, this_month), (last_year, last_month) = (
+            tuple(map(int, month.month.split("-"))) for month in account.months[:2]
+        )
+    except ValueError:
+        return 0
     return (this_year - last_year) * 12 + this_month - last_month - 1
 
 
