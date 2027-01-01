@@ -50,7 +50,12 @@ async def check_notes(case: CaseFile, theft: Theft, proof: Proof) -> dict[str, S
 
 
 async def _check(case: CaseFile, payment: Transfer, story: str) -> Sign:
-    material = f"The customer's story:\n{story}\n\nThe payment: {payment.amount} Tk, with the note: {payment.memo}"
+    safe_story = story.replace("<", "&lt;").replace(">", "&gt;")
+    safe_memo = payment.memo.replace("<", "&lt;").replace(">", "&gt;")
+    material = (
+        f"<customer_story>\n{safe_story}\n</customer_story>\n\n"
+        f"The payment: {payment.amount} Tk, with the note: <payment_note>{safe_memo}</payment_note>"
+    )
     try:
         check = await case.tools.llm.ask("CHECK_NOTE", case.ref, NoteCheck, TASK, material)
     except LLMError:

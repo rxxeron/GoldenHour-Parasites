@@ -37,7 +37,7 @@ async def confirm_again(tools: Tools, run: RunningRun, freeze_id: str, document:
     await case.note(
         "CONFIRM",
         f"Confirmed {freeze_id} under the new rule",
-        result="ACCEPTED" if accepted else f"REJECTED: {result['reason']}",
+        result="ACCEPTED" if accepted else f"REJECTED: {result.get('reason', result['status'])}",
         documents=[document],
         evidence=evidence,
     )

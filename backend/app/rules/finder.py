@@ -109,8 +109,11 @@ class RuleBook:
         async with self._changing[run_key, bank]:
             return _in_force(_rules_after(await self._changes(run_key)), bank, now)
 
-    async def release_rule(self, run_key: int, bank: str, now: datetime) -> ReleaseRule:
-        rule = _in_force(RELEASE_RULES, bank, now)[0]
+    async def release_rule(self, run_key: int, bank: str, now: datetime) -> ReleaseRule | None:
+        in_force = _in_force(RELEASE_RULES, bank, now)
+        if not in_force:
+            return None
+        rule = in_force[0]
         replaced_by = {change["withdrawn"]: change["document"] for change in await self._changes(run_key)}
         while new := replaced_by.pop(rule.document, None):
             rule = rule.model_copy(update={"document": new})

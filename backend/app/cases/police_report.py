@@ -1,7 +1,10 @@
 """Reads a police report, and checks it against the bank's records."""
 
+import httpx
+
 from app.cases.casefile import CaseFile
 from app.cases.search import Theft
+from app.engine.city import CityError
 from app.llm.client import LLMError
 from app.llm.pdfs import read_pdf
 
@@ -16,6 +19,11 @@ async def check_police_report(case: CaseFile, files: tuple[dict, ...], theft: Th
             facts = await read_pdf(
                 case.tools.llm, await case.tools.city.download(case.run.run_id, file["url"]), case.ref
             )
+        except (CityError, httpx.HTTPError):
+            await case.note(
+                "FILE", f"Could not download {file['id']}", unsure="Whether the police report fits our records"
+            )
+            continue
         except LLMError:
             # The bank checks the report as well, and waiting would lose the money for certain
             await case.note("FILE", f"Could not read {file['id']}", unsure="Whether the police report fits our records")
