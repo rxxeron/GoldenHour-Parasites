@@ -16,11 +16,24 @@ export function dollars(amount: number): string {
   return `$${amount.toFixed(amount > 0 && amount < 0.1 ? 4 : 2)}`;
 }
 
+/** Never rounds up to 100% when part < total. */
+export function percent(part: number, total: number): string {
+  if (total <= 0) return "—";
+  if (part >= total) return "100%";
+  if (part <= 0) return "0%";
+  const share = (100 * part) / total;
+  return share < 1 ? "<1%" : `${Math.floor(share)}%`;
+}
+
 const CITY = { timeZone: "Asia/Dhaka" } as const;
 
 /** Events carry the city's time, so every officer reads the same clock. */
 export function clock(iso: string): string {
   return new Date(iso).toLocaleTimeString("en-US", { ...CITY, hour: "numeric", minute: "2-digit" });
+}
+
+export function clockSeconds(date: Date): string {
+  return date.toLocaleTimeString("en-US", { ...CITY, hour: "numeric", minute: "2-digit", second: "2-digit" });
 }
 
 export function day(iso: string): string {

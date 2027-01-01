@@ -1,10 +1,11 @@
 import type { Stop, Trail } from "./api";
 import { clock, taka, useBankNames } from "./words";
 
-const WIDTH = 270;
-const HEIGHT = 124;
-const GAP_X = 108;
-const GAP_Y = 24;
+const WIDTH = 248;
+const HEIGHT = 112;
+const GAP_X = 148;
+const GAP_Y = 28;
+const PAD_Y = 18;
 
 interface MoneyMapProps {
   trail: Trail;
@@ -12,12 +13,12 @@ interface MoneyMapProps {
   isTheft: boolean;
 }
 
-/** Draws the stolen money from account to account. A thicker line carries more money. */
+/** Draws the stolen money from account to account. A thicker line carries more money, with transfer labels on each edge. */
 export function MoneyMap({ trail, stolen, isTheft }: MoneyMapProps) {
   const names = useBankNames();
   const stops = arrange(trail);
   const width = Math.max(...stops.map((stop) => stop.x)) + WIDTH;
-  const height = Math.max(...stops.map((stop) => stop.y)) + HEIGHT;
+  const height = Math.max(...stops.map((stop) => stop.y)) + HEIGHT + PAD_Y;
 
   const base = Math.max(stolen, 1);
 
@@ -30,14 +31,43 @@ export function MoneyMap({ trail, stolen, isTheft }: MoneyMapProps) {
             if (!from || !to) return null;
             const [x1, y1, x2, y2] = [from.x + WIDTH, from.y + HEIGHT / 2, to.x, to.y + HEIGHT / 2];
             const middle = (x1 + x2) / 2;
+            const strokeWidth = Math.max(3, Math.min(20, (20 * flow.amount) / base));
+            const label =
+              to.bank === "CASH"
+                ? taka(flow.amount)
+                : `${flow.amount.toLocaleString("en-US")} Tk · ${clock(flow.at)}`;
+            const labelWidth = Math.max(76, label.length * 7.2 + 16);
+            const labelY = (y1 + y2) / 2 - (y1 === y2 ? strokeWidth / 2 + 16 : 0);
             return (
-              <path
-                key={index}
-                d={`M${x1} ${y1}C${middle} ${y1} ${middle} ${y2} ${x2} ${y2}`}
-                fill="none"
-                stroke={to.bank === "CASH" ? "var(--ink)" : "var(--action)"}
-                strokeWidth={Math.max(4, Math.min(26, (26 * flow.amount) / base))}
-              />
+              <g key={index} className="flow-edge">
+                <path
+                  d={`M${x1} ${y1}C${middle} ${y1} ${middle} ${y2} ${x2} ${y2}`}
+                  fill="none"
+                  stroke={to.bank === "CASH" ? "var(--ink)" : "var(--action)"}
+                  strokeWidth={strokeWidth}
+                  strokeOpacity={0.85}
+                />
+                <rect
+                  x={middle - labelWidth / 2}
+                  y={labelY - 12}
+                  width={labelWidth}
+                  height={24}
+                  rx={12}
+                  fill="var(--page)"
+                  stroke="var(--line-strong)"
+                  strokeWidth={1.5}
+                />
+                <text
+                  x={middle}
+                  y={labelY + 4}
+                  textAnchor="middle"
+                  fontSize="12"
+                  fontWeight="700"
+                  fill="var(--ink)"
+                >
+                  {label}
+                </text>
+              </g>
             );
           })}
         </svg>
@@ -54,7 +84,7 @@ export function MoneyMap({ trail, stolen, isTheft }: MoneyMapProps) {
                 <strong>{isCash ? "Cash" : (names[stop.bank] ?? stop.bank)}</strong>
                 <span>
                   {!isCash && (stop.account_id ?? "One account")}
-                  {arrival && `${isCash ? "Taken out" : ","} at ${clock(arrival.at)}`}
+                  {arrival && `${isCash ? "Taken out" : " ·"} ${clock(arrival.at)}`}
                 </span>
                 <strong>{whatHappened(stop, trail, index, isTheft)}</strong>
               </li>
@@ -96,6 +126,6 @@ function arrange(trail: Trail): (Stop & { x: number; y: number })[] {
   return trail.stops.map((stop, index) => {
     const c = column[index] ?? 0;
     const row = column.slice(0, index).filter((earlier) => earlier === c).length;
-    return { ...stop, x: c * (WIDTH + GAP_X), y: (row + (tallest - size(c)) / 2) * (HEIGHT + GAP_Y) };
+    return { ...stop, x: c * (WIDTH + GAP_X), y: PAD_Y + (row + (tallest - size(c)) / 2) * (HEIGHT + GAP_Y) };
   });
 }

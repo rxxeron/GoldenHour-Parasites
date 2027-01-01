@@ -28,7 +28,7 @@ export function Documents() {
       <ListNote list={documents} empty="No documents have been loaded yet." />
       {documents.data && documents.data.length > 0 && (
         <div className="columns reading">
-          <section className="stack">
+          <section className="card stack">
             <label>
               Search
               <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
