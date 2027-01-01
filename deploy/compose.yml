@@ -44,9 +44,12 @@ services:
     environment:
       DATABASE_URL: postgresql://postgres:${DB_PASSWORD}@db:5432/goldenhour
       REQUEST_LOG: /requests/requests.log
+      TEAM_USER: ${TEAM_USER:-team}
       TEAM_PASSWORD: ${TEAM_PASSWORD:-}
-    volumes: ["requests:/requests:ro"]
-    # It may only look, and it may never slow down the city's events
+      KEEP: /keep
+    # Its own copy of the request log and the snapshots of each run
+    volumes: ["requests:/requests:ro", "team:/keep"]
+    # Our records it may only read, and it may never slow down the city's events
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -78,3 +81,4 @@ volumes:
   records:
   certificates:
   requests:
+  team:

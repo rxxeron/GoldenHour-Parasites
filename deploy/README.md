@@ -6,7 +6,7 @@ One Lightsail server in Sydney (`ap-southeast-2`) runs four containers:
 |---|---|
 | `web` | Caddy. Takes HTTPS requests, shows the portal and passes the rest to the backend |
 | `backend` | The event API and the worker, in one process |
-| `team` | Our own page at `https://team.<SITE>`: live logs, success rates, AI costs and each case. It can only read |
+| `team` | Our own page at `https://team.<SITE>`: every request, how each run went, AI costs and each case. It can only read our records, and keeps a snapshot of each run |
 | `db` | Postgres. Its files are on the server's disk, so records survive a restart |
 
 Docker starts them again after a crash or a reboot. The backend then picks up unfinished work from the database and asks the city for events it missed.
