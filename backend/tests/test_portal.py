@@ -133,10 +133,11 @@ async def test_cases_are_ordered_with_open_urgent_and_unsure_first(app, db):
     await db.execute(
         """insert into cases (run_key, case_id, bank, customer_id, kind, urgent, unsure, opened_at, closed_at)
            values
-               ($1, 'C-CLOSED', 'BCB', 'U1', 'THEFT', true,  'old doubt', '2027-01-01T10:00:00Z', '2027-01-01T10:30:00Z'),
-               ($1, 'C-NORMAL', 'BCB', 'U2', 'THEFT', false, null,        '2027-01-01T10:05:00Z', null),
-               ($1, 'C-UNSURE', 'BCB', 'U3', 'THEFT', false, 'need FIR',  '2027-01-01T10:02:00Z', null),
-               ($1, 'C-URGENT', 'BCB', 'U4', 'THEFT', true,  null,        '2027-01-01T10:01:00Z', null)""",
+               ($1, 'C-CLOSED', 'BCB', 'U1', 'THEFT', true, 'old doubt',
+                '2027-01-01T10:00:00Z', '2027-01-01T10:30:00Z'),
+               ($1, 'C-NORMAL', 'BCB', 'U2', 'THEFT', false, null, '2027-01-01T10:05:00Z', null),
+               ($1, 'C-UNSURE', 'BCB', 'U3', 'THEFT', false, 'need FIR', '2027-01-01T10:02:00Z', null),
+               ($1, 'C-URGENT', 'BCB', 'U4', 'THEFT', true, null, '2027-01-01T10:01:00Z', null)""",
         run_key,
     )
     ids = [case["case_id"] for case in (await officer.get("/api/cases")).json()]
