@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AfterValidator, BaseModel, Field
 
-from app.portal import accounts, banks, cases, notices
+from app.portal import accounts, banks, cases, documents, notices
 from app.portal.access import COOKIE, ActiveOfficer, Database, SignedIn, admin
 
 
@@ -25,6 +25,18 @@ class SignUp(BaseModel):
     email: Email
     password: str = Field(min_length=10, max_length=200)
     bank: str
+
+
+def _plain_text(text: str) -> str:
+    cleaned = text.strip()
+    if not cleaned:
+        raise ValueError("must not be blank")
+    return cleaned
+
+
+class NoticeForm(BaseModel):
+    title: Annotated[str, Field(max_length=200), AfterValidator(_plain_text)]
+    body: Annotated[str, Field(max_length=4000), AfterValidator(_plain_text)]
 
 
 router = APIRouter(prefix="/api")
@@ -77,6 +89,30 @@ async def who_am_i(user: SignedIn) -> accounts.User:
 @router.get("/notices")
 async def list_notices(officer: ActiveOfficer, db: Database) -> list[notices.Notice]:
     return await notices.current_notices(db, officer.bank)
+
+
+@router.post("/notices", status_code=201)
+async def add_notice(form: NoticeForm, officer: ActiveOfficer, db: Database) -> notices.Notice:
+    return await notices.add_notice(db, officer.bank, officer.user_key, form.title, form.body)
+
+
+@router.put("/notices/{notice_key}")
+async def replace_notice(notice_key: int, form: NoticeForm, officer: ActiveOfficer, db: Database) -> notices.Notice:
+    updated = await notices.replace_notice(db, officer.bank, officer.user_key, notice_key, form.title, form.body)
+    if updated is None:
+        raise HTTPException(404, "There is no such notice.")
+    return updated
+
+
+@router.delete("/notices/{notice_key}", status_code=204)
+async def remove_notice(notice_key: int, officer: ActiveOfficer, db: Database) -> None:
+    if not await notices.remove_notice(db, officer.bank, notice_key):
+        raise HTTPException(404, "There is no such notice.")
+
+
+@router.get("/documents")
+async def list_documents(officer: ActiveOfficer, db: Database) -> list[documents.BankDocument]:
+    return await documents.list_documents(db, officer.bank)
 
 
 @router.get("/cases")

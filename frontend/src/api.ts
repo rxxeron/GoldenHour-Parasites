@@ -30,6 +30,17 @@ export interface Notice {
   written_at: string;
 }
 
+export interface BankDocument {
+  document_id: string;
+  issuer: string;
+  title: string;
+  issued: string;
+  effective: string;
+  replaces: string | null;
+  body: string;
+  run_id: string | null;
+}
+
 export interface CaseSummary {
   case_key: number;
   run_id: string;
@@ -109,8 +120,16 @@ export function get<T>(path: string): Promise<T> {
   return send("GET", path);
 }
 
-export function post(path: string, body?: object): Promise<void> {
+export function post<T = void>(path: string, body?: object): Promise<T> {
   return send("POST", path, body);
+}
+
+export function put<T = void>(path: string, body?: object): Promise<T> {
+  return send("PUT", path, body);
+}
+
+export function del(path: string): Promise<void> {
+  return send("DELETE", path);
 }
 
 async function send<T>(method: string, path: string, body?: object): Promise<T> {
