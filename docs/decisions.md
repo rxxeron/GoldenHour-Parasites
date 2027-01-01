@@ -149,3 +149,48 @@ Neon's circular says that a temporary freeze lasts 30 minutes. In our test the c
 **Rejected:** A dark dashboard, which a projector washes out. A component library, because this design needs only a few plain parts.
 
 **Limit:** Live pages ask the server again every 5 seconds, so they can be that far behind.
+
+## One server instead of a cluster
+
+**Chosen:** One 4 GB AWS Lightsail server in Sydney (`ap-southeast-2`) running four Docker containers (`web` Caddy, `backend`, `db` Postgres, `team` read-only monitor). The backend runs as a single Uvicorn process with an in-process async worker and an `asyncpg` pool (`max_size=25`), with Caddy holding requests up to 4 seconds during a restart (`lb_try_duration 4s`).
+
+**Why:** One process means the background worker never handles the same event twice without distributed locks, and restarting or rolling back the live version takes seconds. Every event, city-API response and case state lives in Postgres on disk, and the city keeps every event for `events_after` catch-up.
+
+**Measured:** Withstood a 1,307-request live stress probe with zero server errors; a deliberate mid-request backend crash still answered every request; under 60 concurrent password guesses, event latency dropped from 12.8 s before rate-limiting/scrypt queuing to 4.1 s (slowest server-side event handling 0.1 s).
+
+**Rejected:** A multi-node cluster or Kubernetes, which adds network hops, distributed locking, and extra failure modes for a five-bank workload.
+
+**Limit:** One host is a single point of failure while the machine itself is down, though Docker restarts all containers automatically after a crash or reboot and `catch_up_all()` replays missed events.
+
+## Model chain, scan cross-check, and cost
+
+**Chosen:**
+- **Gemini 3.5 Flash-Lite** for reading messages, PDFs, rule changes and ordinary questions.
+- **Gemma 4 26B** (via Gemini API) as a second reader for numbers on scanned PDFs; any disagreement between the two models is flagged as `unreadable` instead of silently trusting a misread digit.
+- **DeepSeek V4.1 Flash** on a Modal endpoint (`gh-deepseek`) as the automatic text backup when Google refuses or fails, with **Gemini Helium** as a third try.
+- **Gemini Decision 2** as an advisory suspicion opinion capped at 1 point (never deciding a freeze on its own).
+
+**Measured:**
+- **50-message burst in 40 seconds:** 50/50 answered right (Google refused 24; DeepSeek answered all 24).
+- **10 hard Bangla scans:** Flash-Lite read 7 amounts right and Gemma read 9; comparing the two caught all 4 mistakes.
+- **Cost:** 46 LLM calls across two local runs (13 cases) totalled $0.02.
+
+**Rejected:** **Puku** (~20× the price of Flash-Lite and 8–11 seconds per message) and a single-provider text setup (which failed almost half of a 50-message burst under safety/rate refusals).
+
+**Limit:** Scanned PDFs currently have no non-Google fallback, and the free-tier Gemini key is rate-limited until billing is enabled in AI Studio.
+
+## One-time code (OTP) verification
+
+**Chosen:** Verify caller ownership against the bank's own customer and account records from the city API rather than sending a one-time code, and require documentary proof (receipts/GD) whenever records alone do not establish the theft.
+
+**Why:** In the bank-rule and test scenarios, the caller's phone/customer record from the city API already establishes which accounts belong to the caller; adding an extra OTP round-trip on every report costs city minutes during which stolen funds can be cashed out.
+
+**Rejected:** Gating every cross-account report behind an OTP round-trip before starting investigation.
+
+**Limit:** If a caller legitimately reports on behalf of a third party's account without matching customer records, we cannot verify third-party consent via OTP and instead treat the claim cautiously without leaking account details.
+
+## Validation error hygiene, sign-in throttling, and database logs
+
+**Chosen:** A custom FastAPI `RequestValidationError` handler strips `input` and `ctx` from all 422 responses so submitted passwords, keys or payloads are never echoed back. `/api/sign-in` enforces both per-IP (`X-Forwarded-For` rightmost hop, 20 tries/min) and per-email (10 tries/min, reset on valid sign-in) rate limits alongside a bounded single-slot `scrypt` thread queue (`MOST_WAITING = 10`). Postgres runs with `-c log_error_verbosity=terse` so database error logs do not print caller message payloads.
+
+**Why:** Our own live security probe found that default Pydantic 422 errors echoed oversized passwords verbatim and that rotating proxy IPs could bypass IP-only sign-in throttling.
