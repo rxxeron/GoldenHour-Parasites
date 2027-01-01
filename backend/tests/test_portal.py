@@ -43,10 +43,11 @@ async def sign_in(app: FastAPI, who: dict[str, str]) -> httpx.AsyncClient:
     return client
 
 
-async def approved_officer(app: FastAPI) -> httpx.AsyncClient:
-    assert (await sign_up(app)).status_code == 201
-    await app.state.db.execute("update portal_users set approved_at = now()")
-    return await sign_in(app, OFFICER)
+async def approved_officer(app: FastAPI, bank: str = "BCB", email: str | None = None) -> httpx.AsyncClient:
+    who = {**OFFICER, "email": email or OFFICER["email"]}
+    assert (await sign_up(app, **who, bank=bank)).status_code == 201
+    await app.state.db.execute("update portal_users set approved_at = now() where email = $1", who["email"].lower())
+    return await sign_in(app, who)
 
 
 def routes(app: FastAPI, prefix: str) -> list[tuple[str, str]]:
@@ -121,7 +122,87 @@ async def test_an_officer_reaches_no_admin_route(app):
 
 
 async def test_an_admin_is_not_an_officer(app):
-    assert (await (await sign_in(app, ADMIN)).get("/api/notices")).status_code == 403
+    admin = await sign_in(app, ADMIN)
+    for path in ("/api/notices", "/api/cases", "/api/freezes"):
+        assert (await admin.get(path)).status_code == 403, path
+
+
+async def test_cases_are_ordered_with_open_urgent_and_unsure_first(app, db):
+    officer = await approved_officer(app)
+    run_key = await db.fetchval("insert into runs (city_url, run_id) values ('http://city', 'R-1') returning run_key")
+    await db.execute(
+        """insert into cases (run_key, case_id, bank, customer_id, kind, urgent, unsure, opened_at, closed_at)
+           values
+               ($1, 'C-CLOSED', 'BCB', 'U1', 'THEFT', true, 'old doubt',
+                '2027-01-01T10:00:00Z', '2027-01-01T10:30:00Z'),
+               ($1, 'C-NORMAL', 'BCB', 'U2', 'THEFT', false, null, '2027-01-01T10:05:00Z', null),
+               ($1, 'C-UNSURE', 'BCB', 'U3', 'THEFT', false, 'need FIR', '2027-01-01T10:02:00Z', null),
+               ($1, 'C-URGENT', 'BCB', 'U4', 'THEFT', true, null, '2027-01-01T10:01:00Z', null)""",
+        run_key,
+    )
+    ids = [case["case_id"] for case in (await officer.get("/api/cases")).json()]
+    assert ids == ["C-URGENT", "C-UNSURE", "C-NORMAL", "C-CLOSED"]
+
+
+async def test_cross_bank_case_hides_home_customer_details_and_blocks_unrelated_banks(app, db):
+    bcb = await approved_officer(app, bank="BCB", email="officer@bcb.test")
+    neon = await approved_officer(app, bank="NEON", email="officer@neon.test")
+    sky = await approved_officer(app, bank="SKY", email="officer@sky.test")
+
+    run_key = await db.fetchval("insert into runs (city_url, run_id) values ('http://city', 'R-2') returning run_key")
+    case_key = await db.fetchval(
+        """insert into cases (run_key, case_id, bank, customer_id, kind, urgent, unsure, stolen_amount,
+                              message_to_caller, report_to_bank, opened_at)
+           values ($1, 'C-CROSS', 'BCB', 'CUST-1', 'THEFT', true, 'Waiting on FIR', 35000,
+                   'Private reply', 'Home bank report', '2027-01-01T10:10:00Z')
+           returning case_key""",
+        run_key,
+    )
+    await db.execute(
+        """insert into steps (run_key, case_key, at, kind, summary, result, reason, documents, evidence, unsure)
+           values ($1, $2, '2027-01-01T10:11:00Z', 'FREEZE', 'Froze stolen funds', 'ACCEPTED', 'Mule signs',
+                   array['NEON-CIR-1'], array['New SIM'], 'Waiting on FIR')""",
+        run_key,
+        case_key,
+    )
+    await db.execute(
+        """insert into freezes (run_key, freeze_id, case_key, bank, account_id, amount, kind, status, basis,
+                                since, renewed_at)
+           values
+               ($1, 'F-BCB',  $2, 'BCB',  'BCB-1',  10000, 'PERMANENT', 'ACTIVE', 'BCB-DOC-1',
+                '2027-01-01T10:11:00Z', '2027-01-01T10:11:00Z'),
+               ($1, 'F-NEON', $2, 'NEON', 'NEON-9', 25000, 'TEMPORARY', 'ACTIVE', 'NEON-CIR-1',
+                '2027-01-01T10:12:00Z', '2027-01-01T10:12:00Z')""",
+        run_key,
+        case_key,
+    )
+
+    # Home bank sees customer details, steps, and only its own freeze.
+    bcb_detail = (await bcb.get(f"/api/cases/{case_key}")).json()
+    assert bcb_detail["role"] == "HOME"
+    assert bcb_detail["customer_id"] == "CUST-1"
+    assert bcb_detail["message_to_caller"] == "Private reply"
+    assert bcb_detail["report_to_bank"] == "Home bank report"
+    assert [f["freeze_id"] for f in bcb_detail["freezes"]] == ["F-BCB"]
+    assert len(bcb_detail["steps"]) == 1
+    assert [f["freeze_id"] for f in (await bcb.get("/api/freezes")).json()] == ["F-BCB"]
+
+    # Freeze bank sees the case, its own freeze, and the steps, but no home-bank customer fields.
+    neon_list = (await neon.get("/api/cases")).json()
+    assert [(c["case_id"], c["role"]) for c in neon_list] == [("C-CROSS", "FREEZE_BANK")]
+    neon_detail = (await neon.get(f"/api/cases/{case_key}")).json()
+    assert neon_detail["role"] == "FREEZE_BANK"
+    assert neon_detail["customer_id"] is None
+    assert neon_detail["message_to_caller"] is None
+    assert neon_detail["report_to_bank"] is None
+    assert [f["freeze_id"] for f in neon_detail["freezes"]] == ["F-NEON"]
+    assert neon_detail["steps"][0]["documents"] == ["NEON-CIR-1"]
+    assert [f["freeze_id"] for f in (await neon.get("/api/freezes")).json()] == ["F-NEON"]
+
+    # Unrelated bank sees nothing and gets 404.
+    assert (await sky.get("/api/cases")).json() == []
+    assert (await sky.get("/api/freezes")).json() == []
+    assert (await sky.get(f"/api/cases/{case_key}")).status_code == 404
 
 
 async def test_nobody_can_sign_up_as_an_admin_or_as_approved(app, db):

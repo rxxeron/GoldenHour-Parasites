@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AfterValidator, BaseModel, Field
 
-from app.portal import accounts, banks, notices
+from app.portal import accounts, banks, cases, notices
 from app.portal.access import COOKIE, ActiveOfficer, Database, SignedIn, admin
 
 
@@ -77,6 +77,24 @@ async def who_am_i(user: SignedIn) -> accounts.User:
 @router.get("/notices")
 async def list_notices(officer: ActiveOfficer, db: Database) -> list[notices.Notice]:
     return await notices.current_notices(db, officer.bank)
+
+
+@router.get("/cases")
+async def list_cases(officer: ActiveOfficer, db: Database) -> list[cases.CaseSummary]:
+    return await cases.list_cases(db, officer.bank)
+
+
+@router.get("/cases/{case_key}")
+async def get_case(case_key: int, officer: ActiveOfficer, db: Database) -> cases.CaseDetail:
+    detail = await cases.get_case(db, officer.bank, case_key)
+    if detail is None:
+        raise HTTPException(404, "There is no such case.")
+    return detail
+
+
+@router.get("/freezes")
+async def list_freezes(officer: ActiveOfficer, db: Database) -> list[cases.Freeze]:
+    return await cases.list_freezes(db, officer.bank)
 
 
 @admin_router.get("/officers")
