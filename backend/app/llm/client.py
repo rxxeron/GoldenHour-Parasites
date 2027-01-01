@@ -128,7 +128,7 @@ class LLM:
     ) -> Reply[Answer]:
         spare = self._spare if self._spare and self._spare.model == model else None
         try:
-            async with self._free, asyncio.timeout(seconds):
+            async with asyncio.timeout(seconds), self._free:
                 if spare:
                     response = await self._ask_spare(spare, request)
                 else:
@@ -136,6 +136,8 @@ class LLM:
             if not response.is_success:
                 return Reply(error=_error_code(response))
             body = response.json()
+            if not isinstance(body, dict):
+                return Reply(error="BAD_JSON")
         except TimeoutError:
             return Reply(error="TIMED_OUT")  # Google may still bill it, but we never learn its tokens
         except (httpx.HTTPError, ValueError) as error:
@@ -201,13 +203,19 @@ def _as_interaction(chat: dict) -> dict:
     choice = (chat.get("choices") or [{}])[0]
     usage = chat.get("usage") or {}
     tokens_in = usage.get("prompt_tokens") or 0
+    details = usage.get("prompt_tokens_details") or {}
+    cached = details.get("cached_tokens") or usage.get("prompt_cache_hit_tokens") or 0
     # Thinking is billed as output, but some APIs count it only in the total
     tokens_out = max(usage.get("completion_tokens") or 0, (usage.get("total_tokens") or 0) - tokens_in)
     text = (choice.get("message") or {}).get("content") or ""
     return {
         "status": "completed" if choice.get("finish_reason") == "stop" else str(choice.get("finish_reason")),
         "steps": [{"type": "model_output", "content": [{"type": "text", "text": text}]}],
-        "usage": {"total_input_tokens": tokens_in, "total_output_tokens": tokens_out},
+        "usage": {
+            "total_input_tokens": tokens_in,
+            "total_cached_tokens": cached,
+            "total_output_tokens": tokens_out,
+        },
     }
 
 
