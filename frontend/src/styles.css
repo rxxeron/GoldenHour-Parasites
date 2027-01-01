@@ -616,6 +616,28 @@ select.run {
   width: auto;
 }
 
+/* Keeps the menu on one line on a small projector */
+@media (max-width: 1400px) {
+  .wordmark {
+    padding: 0 20px;
+    font-size: 26px;
+  }
+
+  .top-bar nav {
+    padding-left: 8px;
+  }
+
+  .top-bar nav a {
+    padding: 8px 12px 0;
+    font-size: 21px;
+  }
+
+  .account {
+    gap: 14px;
+    padding: 10px 20px 10px 8px;
+  }
+}
+
 @media (max-width: 1100px) {
   main {
     padding: 32px 20px 48px;

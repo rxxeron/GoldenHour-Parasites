@@ -4,15 +4,17 @@ import { CostsPage } from "./admin/CostsPage";
 import { type Me, post } from "./api";
 import { CasePage } from "./bank/CasePage";
 import { Cases } from "./bank/Cases";
+import { Corrections } from "./bank/Corrections";
 import { Documents } from "./bank/Documents";
 import { Freezes } from "./bank/Freezes";
+import { LinkedCases } from "./bank/LinkedCases";
 import { Notices } from "./bank/Notices";
 import { SignIn } from "./SignIn";
 import { useLoaded } from "./useLoaded";
 import { usePage } from "./usePage";
 import { BankNames } from "./words";
 
-const BANK_PAGES = { cases: Cases, freezes: Freezes, notices: Notices, documents: Documents };
+const BANK_PAGES = { cases: Cases, freezes: Freezes, linked: LinkedCases, corrections: Corrections, notices: Notices, documents: Documents };
 const ADMIN_PAGES = { activity: Activity, banks: Banks, costs: CostsPage };
 
 export function App() {

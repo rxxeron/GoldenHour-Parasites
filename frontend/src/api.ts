@@ -86,6 +86,37 @@ export interface Freeze {
   renewed_at: string;
 }
 
+export interface StepCorrection {
+  correction_key: number;
+  written_by: string;
+  why: string;
+  written_at: string;
+}
+
+export interface CorrectionSummary extends StepCorrection {
+  case_key: number;
+  case_id: string;
+  run_id: string;
+  step_summary: string;
+}
+
+/** `can_open` is false for a case that doesn't involve this bank. */
+export interface LinkedCase {
+  case_key: number;
+  case_id: string;
+  bank: string;
+  stolen_amount: number | null;
+  shared_accounts: string[];
+  can_open: boolean;
+}
+
+export interface LinkedCluster {
+  run_id: string;
+  account_id: string;
+  bank: string;
+  cases: LinkedCase[];
+}
+
 export interface Step {
   step_key: number;
   at: string;
@@ -96,13 +127,14 @@ export interface Step {
   documents: string[];
   evidence: string[];
   unsure: string | null;
-  corrections: { why: string; written_at: string }[];
+  corrections: StepCorrection[];
 }
 
 /** An account that stolen money reached. Only its own bank gets the account's id. */
 export interface Stop {
   bank: string;
   account_id: string | null;
+  verdict: "CRIMINAL" | "UNSURE" | "HONEST" | null;
   received: number;
   frozen: number;
   for_now: number;
@@ -136,8 +168,7 @@ export interface CaseDetail {
   customer_wrote: string | null;
   money: Money | null;
   trail: Trail;
-  linked: { case_key: number; case_id: string; bank: string; stolen_amount: number | null }[];
-  linked_elsewhere: number;
+  linked_cases: LinkedCase[];
   llm_cost_usd: number;
   llm_calls: number;
 }

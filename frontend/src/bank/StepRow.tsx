@@ -13,8 +13,14 @@ const VERDICTS: [start: string, words: string, tone: Tone][] = [
   ["REJECTED", "Refused", "urgent"],
 ];
 
+interface StepRowProps {
+  caseKey: number;
+  step: Step;
+  onCorrected: () => Promise<void>;
+}
+
 /** One thing we did, with its time, result, reason, documents, evidence and doubt. */
-export function StepRow({ step, onCorrected }: { step: Step; onCorrected: () => Promise<void> }) {
+export function StepRow({ caseKey, step, onCorrected }: StepRowProps) {
   const names = useBankNames();
   const [isCorrecting, setIsCorrecting] = useState(false);
   const verdict = VERDICTS.find(([start]) => step.result?.startsWith(start));
@@ -39,13 +45,13 @@ export function StepRow({ step, onCorrected }: { step: Step; onCorrected: () => 
         <References name="Evidence" items={step.evidence} />
         {step.unsure && <p className="doubt">Unsure: {plain(step.unsure, names)}</p>}
         {step.corrections.map((correction) => (
-          <div key={correction.written_at} className="panel blue">
-            <strong>Your bank marked this as wrong</strong>
+          <div key={correction.correction_key} className="panel blue">
+            <strong>{correction.written_by} marked this as wrong</strong>
             <p>{correction.why}</p>
           </div>
         ))}
         {isCorrecting ? (
-          <CorrectionForm step={step} onSaved={onCorrected} onClose={() => setIsCorrecting(false)} />
+          <CorrectionForm caseKey={caseKey} step={step} onSaved={onCorrected} onClose={() => setIsCorrecting(false)} />
         ) : (
           CAN_BE_WRONG.has(step.kind) && (
             <div>
@@ -73,12 +79,13 @@ function References({ name, items }: { name: string; items: string[] }) {
 }
 
 interface CorrectionFormProps {
+  caseKey: number;
   step: Step;
   onSaved: () => Promise<void>;
   onClose: () => void;
 }
 
-function CorrectionForm({ step, onSaved, onClose }: CorrectionFormProps) {
+function CorrectionForm({ caseKey, step, onSaved, onClose }: CorrectionFormProps) {
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
 
@@ -87,7 +94,7 @@ function CorrectionForm({ step, onSaved, onClose }: CorrectionFormProps) {
     const why = new FormData(event.currentTarget).get("why");
     setBusy(true);
     try {
-      await post(`/steps/${step.step_key}/corrections`, { why });
+      await post(`/cases/${caseKey}/steps/${step.step_key}/corrections`, { why });
       await onSaved();
       onClose();
     } catch (error) {

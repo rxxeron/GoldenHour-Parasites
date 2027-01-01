@@ -10,7 +10,9 @@ from datetime import datetime
 
 import asyncpg
 
-from app.portal import corrections, trail
+from app.portal import trail
+from app.portal.corrections import StepCorrection, corrections_for_case
+from app.portal.money_map import LinkedCase, case_movements, linked_cases_for
 from app.portal.privacy import Privacy
 
 
@@ -43,7 +45,7 @@ class CaseSummary:
     freeze_count: int
     active_freeze_amount: int
     customer_name: str | None  # Only for the customer's own bank
-    money: Money | None  # Empty when there is no theft
+    money: Money | None  # Empty when there is no theft, or for another bank's customer
 
 
 @dataclass(frozen=True)
@@ -74,15 +76,7 @@ class Step:
     documents: list[str]
     evidence: list[str]
     unsure: str | None
-    corrections: list[corrections.Correction]
-
-
-@dataclass(frozen=True)
-class LinkedCase:
-    case_key: int
-    case_id: str
-    bank: str
-    stolen_amount: int | None
+    corrections: list[StepCorrection]
 
 
 @dataclass(frozen=True)
@@ -108,8 +102,7 @@ class CaseDetail:
     customer_wrote: str | None
     money: Money | None
     trail: trail.Trail
-    linked: list[LinkedCase]
-    linked_elsewhere: int  # Linked cases that don't involve this bank
+    linked_cases: list[LinkedCase]
     llm_cost_usd: float
     llm_calls: int
 
@@ -138,7 +131,9 @@ async def list_cases(db: asyncpg.Pool, bank: str) -> list[CaseSummary]:
     money = {
         row["case_key"]: _money(row)
         for row in await db.fetch(
-            "select * from case_money where case_key = any($1::bigint[])", [row["case_key"] for row in rows]
+            "select * from case_money where case_key = any($1::bigint[]) and bank = $2",
+            [row["case_key"] for row in rows],
+            bank,
         )
     }
     privacy = await Privacy.of(db, bank)
@@ -208,7 +203,7 @@ async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | N
 
     is_home = row["bank"] == bank
     privacy = await Privacy.of(db, bank)
-    written = await corrections.for_case(db, bank, case_key)
+    written = await corrections_for_case(db, case_key, bank)
     caller = await db.fetchrow(
         """select m.customer_name, m.body from messages m join cases c using (case_key)
            where m.case_key = $1 and m.customer_id = c.customer_id order by m.at limit 1""",
@@ -219,7 +214,8 @@ async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | N
         "select coalesce(sum(cost_usd), 0)::float8 as usd, count(*) as calls from llm_calls where case_key = $1",
         case_key,
     )
-    linked = await _linked_cases(db, bank, case_key)
+    movements = await case_movements(db, case_key, bank, row["bank"])
+    linked = await linked_cases_for(db, case_key, bank)
     return CaseDetail(
         case_key=row["case_key"],
         run_id=row["run_id"],
@@ -243,40 +239,9 @@ async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | N
         ],
         customer_name=caller["customer_name"] if caller and is_home else None,
         customer_wrote=caller["body"] if caller and is_home else None,
-        money=_money(money) if money else None,
-        trail=await trail.follow(db, bank, case_key),
-        linked=[LinkedCase(**dict(case)) for case, visible in linked if visible],
-        linked_elsewhere=sum(not visible for _, visible in linked),
+        money=_money(money) if money and is_home else None,
+        trail=await trail.draw(db, bank, case_key, row["bank"], movements),
+        linked_cases=[privacy.linked_case(case) for case in linked],
         llm_cost_usd=cost["usd"],
         llm_calls=cost["calls"],
     )
-
-
-async def _linked_cases(db: asyncpg.Pool, bank: str, case_key: int) -> list[tuple[asyncpg.Record, bool]]:
-    """Cases of the same run whose stolen money reached the same account, and whether this bank may open each.
-
-    Cash is not an account, and an account that we judged honest links nobody.
-    """
-    rows = await db.fetch(
-        """select other.case_key, other.case_id, other.bank, other.stolen_amount
-           from cases this join cases other on other.run_key = this.run_key and other.case_key <> this.case_key
-           where this.case_key = $1
-             and exists (
-                 select 1 from movements ours join movements theirs using (to_account)
-                 where ours.case_key = this.case_key and theirs.case_key = other.case_key and to_account <> 'CASH'
-                   and not exists (
-                       select 1 from steps s where s.case_key in (this.case_key, other.case_key)
-                         and s.kind = 'ASSESS' and s.result like 'HONEST%' and to_account = any(s.evidence)))
-           order by other.opened_at""",
-        case_key,
-    )
-    allowed = {
-        row["case_key"]
-        for row in await db.fetch(
-            """select case_key from cases c where case_key = any($1::bigint[])
-               and (bank = $2 or exists (select 1 from freezes f where f.case_key = c.case_key and f.bank = $2))""",
-            [row["case_key"] for row in rows],
-            bank,
-        )
-    }
-    return [(row, row["case_key"] in allowed) for row in rows]

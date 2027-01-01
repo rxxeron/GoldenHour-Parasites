@@ -1,12 +1,14 @@
 """The routes that the front end calls."""
 
+from dataclasses import replace
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AfterValidator, BaseModel, Field
 
-from app.portal import accounts, activity, banks, cases, corrections, documents, notices
+from app.portal import accounts, activity, banks, cases, corrections, documents, money_map, notices
 from app.portal.access import COOKIE, ActiveOfficer, Database, SignedIn, admin
+from app.portal.privacy import Privacy
 
 
 def _plain_email(email: str) -> str:
@@ -137,10 +139,30 @@ async def list_freezes(officer: ActiveOfficer, db: Database) -> list[cases.Freez
     return await cases.list_freezes(db, officer.bank)
 
 
-@router.post("/steps/{step_key}/corrections", status_code=201)
-async def correct_step(step_key: int, form: CorrectionForm, officer: ActiveOfficer, db: Database) -> None:
-    if not await corrections.add(db, officer.bank, officer.user_key, step_key, form.why):
+@router.get("/linked-cases")
+async def list_linked_cases(officer: ActiveOfficer, db: Database) -> list[money_map.LinkedCluster]:
+    clusters = await money_map.list_linked_clusters(db, officer.bank)
+    privacy = await Privacy.of(db, officer.bank)
+    return [privacy.cluster(cluster) for cluster in clusters]
+
+
+@router.get("/corrections")
+async def list_corrections(officer: ActiveOfficer, db: Database) -> list[corrections.CorrectionSummary]:
+    written = await corrections.list_corrections(db, officer.bank)
+    privacy = await Privacy.of(db, officer.bank)
+    return [replace(item, step_summary=privacy.hide_accounts(item.step_summary)) for item in written]
+
+
+@router.post("/cases/{case_key}/steps/{step_key}/corrections", status_code=201)
+async def add_correction(
+    case_key: int, step_key: int, form: CorrectionForm, officer: ActiveOfficer, db: Database
+) -> corrections.StepCorrection:
+    saved = await corrections.add_correction(
+        db, bank=officer.bank, user_key=officer.user_key, case_key=case_key, step_key=step_key, why=form.why
+    )
+    if saved is None:
         raise HTTPException(404, "There is no such step.")
+    return saved
 
 
 @admin_router.get("/activity")

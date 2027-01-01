@@ -21,7 +21,7 @@ Check the types with `npm run check`. Build with `npm run build`.
 |---|---|
 | `src/App.tsx` | The top bar, and which page a person sees |
 | `src/SignIn.tsx` | Sign in, and sign up for a bank |
-| `src/bank` | The bank portal: cases, one case, freezes, notices and documents |
+| `src/bank` | The bank portal: cases, one case, freezes, linked cases, corrections, notices and documents |
 | `src/admin` | The admin panel: activity and failures, banks and officers, LLM costs |
 | `src/MoneyBar.tsx` | How much stolen money is frozen, in one bar |
 | `src/MoneyMap.tsx` | Where the stolen money of a case went |

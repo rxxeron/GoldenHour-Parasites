@@ -19,6 +19,7 @@ export function Cases() {
       {rows.length > 0 && (
         <section className="stack">
           <MoneyHeadline money={addUp(rows.flatMap((item) => item.money ?? []))} />
+          <p className="soft">This counts your own customers' stolen money, at every bank it reached.</p>
         </section>
       )}
       <CaseList title="Look at these first" cases={open.filter(needsEyes)} />
@@ -74,7 +75,8 @@ export function CaseChips({ item }: { item: Pick<CaseSummary, "urgent" | "unsure
   );
 }
 
-function moneyInWords({ money, kind }: CaseSummary): string {
+function moneyInWords({ money, kind, role, active_freeze_amount }: CaseSummary): string {
+  if (role === "FREEZE_BANK") return `${taka(active_freeze_amount)} frozen in your bank`;
   if (!money) return kind === "THEFT" ? "Nothing frozen" : "";
   if (money.frozen === money.stolen) return `All ${taka(money.stolen)} frozen`;
   if (money.frozen > 0) return `${taka(money.frozen)} frozen`;
@@ -83,11 +85,14 @@ function moneyInWords({ money, kind }: CaseSummary): string {
 
 type Titled = Pick<CaseSummary, "customer_name" | "bank" | "kind" | "stolen_amount" | "outcome">;
 
+export function isTheft(item: Pick<CaseSummary, "kind" | "outcome">): boolean {
+  return item.kind === "THEFT" && item.outcome !== "REJECTED" && item.outcome !== "DUPLICATE";
+}
+
 /** A bank that only holds a freeze isn't told who the victim is. */
 export function caseTitle(item: Titled, names: Record<string, string>): string {
   const who = item.customer_name ?? `A customer of ${names[item.bank] ?? item.bank}`;
   if (item.kind === "RELEASE") return `${who} wants frozen money back`;
   if (!item.stolen_amount) return `${who} reported a theft`;
-  const isTheft = item.outcome !== "REJECTED" && item.outcome !== "DUPLICATE";
-  return isTheft ? `${who} lost ${taka(item.stolen_amount)}` : `${who} reported ${taka(item.stolen_amount)} stolen`;
+  return isTheft(item) ? `${who} lost ${taka(item.stolen_amount)}` : `${who} reported ${taka(item.stolen_amount)} stolen`;
 }

@@ -76,7 +76,8 @@ function whatHappened(stop: Stop, trail: Trail, index: number, isTheft: boolean)
   if (stop.for_now > 0) return `${taka(stop.for_now)} for now`;
   const left = trail.flows.filter((flow) => flow.source === index).reduce((sum, flow) => sum + flow.amount, 0);
   if (stop.received === 0) return `${taka(left)} ${isTheft ? "stolen" : "paid"}`;
-  return left > 0 ? `${taka(left)} sent on` : `${taka(stop.received)} here`;
+  if (left > 0) return `${taka(left)} sent on`;
+  return stop.verdict === "HONEST" ? "Looks honest" : `${taka(stop.received)} arrived`;
 }
 
 /** Puts each account one column after the account that first paid it, and centres every column. */
