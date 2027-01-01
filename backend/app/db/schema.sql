@@ -119,6 +119,7 @@ create table if not exists rule_changes (
     document  text not null,
     bank      text not null,
     rules     jsonb not null,
+    changed_at timestamptz not null default now(),
     primary key (run_key, document)
 );
 

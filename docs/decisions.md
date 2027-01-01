@@ -59,3 +59,31 @@ Neon's circular says that a temporary freeze lasts 30 minutes. In our test the c
 **Chosen:** What we tell a caller about a theft or a freeze comes from fixed texts in Bangla, Banglish and English. They never contain another person's name, balance or account.
 
 **Rejected:** Letting a model write these replies. They would sound warmer, but one slip would break the privacy rules.
+
+## The server decides what an officer sees
+
+**Chosen:** Every portal route checks who is asking before it answers, and takes the bank from the signed-in account, never from the request. The account is read again for each request, so approving an officer or suspending a bank works at once. A test goes through every route and checks that none answers without a sign-in, and that an officer reaches no admin route.
+
+**Rejected:** Hiding things only in the page, because anyone can call the server directly. Keeping the role and the approval inside a signed token, because an officer of a suspended bank could go on until it expired.
+
+**Limit:** Each request costs one more small query.
+
+## We approve each officer, not only the bank
+
+**Chosen:** The admin approves every person who signs up. A second officer of an approved bank waits too.
+
+**Rejected:** Approving a bank once. Then anyone could pick that bank in the sign-up form and read its cases.
+
+**Limit:** We don't verify emails, so the admin must know whom they approve.
+
+## Suspending a bank closes only its portal
+
+**Chosen:** The portal's status is kept apart from the cases, and the decision engine never reads it. Cases of a suspended bank, or of one without any officer, are handled as usual.
+
+**Why:** Stolen money doesn't wait for an admin's click.
+
+## Notices are replaced, not overwritten
+
+**Chosen:** A notice that is replaced or removed stays in the database with the time it ended. Only current notices are used.
+
+**Why:** We can still show what an old answer was based on. Notices have their own table, apart from the rules for freezing, so a notice can't allow a freeze.

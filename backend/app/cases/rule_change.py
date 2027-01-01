@@ -45,3 +45,4 @@ async def confirm_again(tools: Tools, run: RunningRun, freeze_id: str, document:
         "ACTIVE" if accepted else "UNDER_REVIEW",
         document,
     )
+    tools.signals.fire(run.run_key)  # A case may be waiting for this before it closes
