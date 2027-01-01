@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>Golden Hour team</title>
+<style>
+:root{color-scheme:light dark;--plane:#f9f9f9;--card:#fff;--ink:#191919;--soft:#666;--line:#e7e7e7;--good:#0aac23;--warn:#fbb315;--bad:#dc3c3d;--link:#1a5fb4}
+@media(prefers-color-scheme:dark){:root{--plane:#0b0b0b;--card:#191919;--ink:#efefef;--soft:#9c9c9c;--line:#303030;--link:#8ab8f5}}
+*{box-sizing:border-box}body{margin:0;background:var(--plane);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+header,main{max-width:1280px;margin:auto;padding:16px}header{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+h1{font-size:20px;margin:0 auto 0 0}h2{font-size:16px;margin:0 0 4px}section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
+.soft{color:var(--soft);font-size:13px}.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px}.tile b{display:block;font-size:26px;line-height:1.25;font-weight:600}
+.scroll{overflow:auto;max-height:420px}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:6px 10px 6px 0;border-bottom:1px solid var(--line);vertical-align:top}th{position:sticky;top:0;background:var(--card);font-weight:600;font-size:13px;color:var(--soft)}
+td.n,th.n{text-align:right}button,select,input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+button{cursor:pointer}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--link);outline-offset:1px}td button{padding:2px 8px;color:var(--link)}
+.mark::before{display:inline-block;width:1.2em;font-weight:700}.ok::before{content:"✓";color:var(--good)}.look::before{content:"!";color:var(--warn)}.fail::before{content:"✕";color:var(--bad)}.none::before{content:"–";color:var(--soft)}
+#log{font:13px/1.5 ui-monospace,Consolas,monospace;height:420px;overflow:auto;border-top:1px solid var(--line);margin-top:10px}#log div{padding:2px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#log time{color:var(--soft);margin-right:8px}#log b{display:inline-block;min-width:64px}.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px}
+dialog{width:min(900px,94vw);max-height:88vh;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);padding:20px}dialog li{margin-bottom:12px}dialog p{margin:2px 0;overflow-wrap:anywhere}
+@media(max-width:600px){.tile b{font-size:22px}}
+</style>
+</head>
+<body>
+<header><h1>Golden Hour team</h1><span id="state" class="mark none" role="status">Connecting</span>
+<label>Show the last <select id="minutes"><option value="15">15 minutes</option><option value="60" selected>hour</option><option value="360">6 hours</option><option value="1440">day</option><option value="10080">week</option></select></label></header>
+<main>
+<div id="rates" class="tiles"></div>
+<section><h2>Live log</h2><p class="soft">Every request, AI call and case step, newest first. Times are in Bangladesh.</p>
+<div class="controls"><input id="find" type="search" placeholder="Find an address, country or word" aria-label="Find in the log" size="30">
+<label><input id="checks" type="checkbox"> Show health checks</label><button id="pause" type="button">Pause</button></div><div id="log" tabindex="0" aria-label="Live log"></div></section>
+<section><h2>Which AI model does what</h2><p class="soft" id="spent"></p><div class="scroll"><table id="jobs"></table></div></section>
+<section><h2>Cases</h2><p class="soft">Open one to see every step, with its reason and evidence.</p><div class="scroll"><table id="cases"></table></div></section>
+<section><h2>Problems</h2><div class="scroll"><table id="problems"></table></div></section>
+<section><h2>Busiest visitors</h2><p class="soft">The country comes from the address. A VPN or cloud service hides the real one.</p><div class="scroll"><table id="visitors"></table></div></section>
+</main>
+<dialog id="story"><form method="dialog"><button>Close</button></form><h2 id="story-title"></h2><ol id="story-steps"></ol></dialog>
+<script src="/page.js"></script>
+</body>
+</html>
