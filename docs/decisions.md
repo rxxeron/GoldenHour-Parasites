@@ -100,7 +100,7 @@ Neon's circular says that a temporary freeze lasts 30 minutes. In our test the c
 
 ## What each bank sees in a cross-bank case
 
-**Chosen:** A bank sees a case when its own customer opened it (`HOME`) or when we froze an account at that bank (`FREEZE_BANK`). Each bank sees only its own freezes and never another bank's account IDs. A `FREEZE_BANK` sees the case's investigation steps and rule basis, but not the home bank's customer ID, caller reply or bank report. An unrelated bank gets 404.
+**Chosen:** A bank sees a case when its own customer opened it (`HOME`) or when we froze an account at that bank (`FREEZE_BANK`). Each bank sees only its own freezes and never another bank's account IDs. A `FREEZE_BANK` sees the case's investigation steps and rule basis, but not the home bank's customer ID, caller reply or bank report. An unrelated bank gets 404. The server also replaces other banks' account ids inside the text of each step, and leaves out what the victim wrote and what we answered when a `FREEZE_BANK` reads it.
 
 **Why:** A bank whose customer's account was frozen must be able to audit why we froze it and which document allowed it, without exposing the victim's identity or private messages from the originating bank. Returning 404 to unrelated banks avoids revealing whether a case exists.
 
@@ -108,6 +108,14 @@ Neon's circular says that a temporary freeze lasts 30 minutes. In our test the c
 
 ## Linked cases and the money map
 
-**Chosen:** Both derive from the shared `movements` table plus each account's latest `ASSESS` verdict in `steps` (and `freezes`). Two cases link only within the same run when stolen money reached a shared non-`CASH` account judged `CRIMINAL` (or frozen) and not judged `HONEST` in either case. On a cross-bank `FREEZE_BANK` view, the money map shows only hops touching that bank and masks the home bank's originating victim account; linked cases from other banks show only case ID, bank, amount and shared criminal account (`can_open: false`).
+**Chosen:** Both derive from the shared `movements` table plus each account's latest `ASSESS` verdict in `steps` (and `freezes`). Two cases link only within the same run when stolen money reached a shared non-`CASH` account judged `CRIMINAL` (or frozen) and not judged `HONEST` in either case. On a cross-bank `FREEZE_BANK` view, the money map shows only hops touching that bank and masks the home bank's originating victim account; linked cases from other banks show only case ID, bank and amount (`can_open: false`). An account's id shows only to the bank that holds it. The victim's own bank sees how much was frozen at each stop.
 
 **Why:** Keeps the rule strictly aligned with the plan (never linking through `CASH` or honest merchants/accounts), avoids cross-run collisions when `R-1` repeats, and preserves bank-to-bank privacy.
+
+## Pages made to be read across a room
+
+**Chosen:** White pages, near-black text and nothing under 18 pixels. One bar with the same four colours shows everywhere how much stolen money is frozen, frozen for now, not frozen or taken as cash. Every colour also has its name in words.
+
+**Rejected:** A dark dashboard, which a projector washes out. A component library, because this design needs only a few plain parts.
+
+**Limit:** Live pages ask the server again every 5 seconds, so they can be that far behind.

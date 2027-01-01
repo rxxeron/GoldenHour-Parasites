@@ -1,14 +1,16 @@
 """The routes that the front end calls."""
 
+from dataclasses import replace
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AfterValidator, BaseModel, Field
 
-from app.portal import accounts, banks, cases, corrections, documents, money_map, notices
+from app.portal import accounts, banks, cases, corrections, documents, money_map, notices, overview
 from app.portal import admin as admin_metrics
 from app.portal.access import COOKIE, ActiveOfficer, Database, SignedIn, admin
 from app.portal.floods import not_a_flood
+from app.portal.privacy import Privacy
 
 
 def _plain_email(email: str) -> str:
@@ -141,12 +143,16 @@ async def list_freezes(officer: ActiveOfficer, db: Database) -> list[cases.Freez
 
 @router.get("/linked-cases")
 async def list_linked_cases(officer: ActiveOfficer, db: Database) -> list[money_map.LinkedCluster]:
-    return await money_map.list_linked_clusters(db, officer.bank)
+    clusters = await money_map.list_linked_clusters(db, officer.bank)
+    privacy = await Privacy.of(db, officer.bank)
+    return [privacy.cluster(cluster) for cluster in clusters]
 
 
 @router.get("/corrections")
 async def list_corrections(officer: ActiveOfficer, db: Database) -> list[corrections.CorrectionSummary]:
-    return await corrections.list_corrections(db, officer.bank)
+    written = await corrections.list_corrections(db, officer.bank)
+    privacy = await Privacy.of(db, officer.bank)
+    return [replace(item, step_summary=privacy.hide_accounts(item.step_summary)) for item in written]
 
 
 @router.post("/cases/{case_key}/steps/{step_key}/corrections", status_code=201)
@@ -202,6 +208,16 @@ async def get_failures(db: Database) -> admin_metrics.AdminFailures:
 @admin_router.get("/costs")
 async def get_costs(db: Database) -> admin_metrics.AdminCosts:
     return await admin_metrics.get_costs(db)
+
+
+@admin_router.get("/money")
+async def list_money(db: Database) -> list[overview.BankMoney]:
+    return await overview.money_by_bank(db)
+
+
+@admin_router.get("/refusals")
+async def list_refusals(db: Database) -> list[overview.Refusal]:
+    return await overview.refusals(db)
 
 
 router.include_router(admin_router)  # Last, because it copies the routes that exist by now

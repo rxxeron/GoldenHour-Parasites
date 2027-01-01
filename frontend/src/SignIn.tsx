@@ -30,17 +30,21 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
   }
 
   return (
-    <main className="narrow">
-      <form className="card" onSubmit={submit}>
-        <h1>Golden Hour</h1>
-        <p>{isNew ? "Sign up as a bank's fraud officer. An admin will check your request." : "Sign in to your account."}</p>
+    <main className="entry">
+      <section className="promise">
+        <strong>Golden Hour</strong>
+        <p>We freeze stolen money before it turns into cash.</p>
+      </section>
+      <form onSubmit={submit}>
+        <h1>{isNew ? "Sign up for a bank" : "Sign in"}</h1>
+        {isNew && <p className="soft">For a bank's fraud officers. An admin checks every request.</p>}
         {isNew && <BankChoice />}
         <label>
           Email
           <input name="email" type="email" autoComplete="username" required maxLength={200} />
         </label>
         <label>
-          Password
+          {isNew ? "Password, at least 10 characters" : "Password"}
           <input
             name="password"
             type="password"
@@ -49,14 +53,13 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
             minLength={isNew ? 10 : undefined}
             maxLength={200}
           />
-          {isNew && <small>At least 10 characters</small>}
         </label>
         {problem && (
           <p className="problem" role="alert">
             {problem}
           </p>
         )}
-        <button className="main-action" disabled={busy}>
+        <button className="primary" disabled={busy}>
           {isNew ? "Sign up" : "Sign in"}
         </button>
         <button type="button" className="link" onClick={switchForm}>
