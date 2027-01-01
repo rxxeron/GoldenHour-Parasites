@@ -140,6 +140,15 @@ class CaseFile:
 
     async def next_name(self, request: str) -> str:
         """A new name for a request that we repeat on purpose, such as a renewal."""
+        pending = await self.tools.db.fetchval(
+            """select name from actions
+               where case_key = $1 and starts_with(name, $2) and result is null
+               order by name desc limit 1""",
+            self.key,
+            f"{request} #",
+        )
+        if pending:
+            return pending
         made = await self.tools.db.fetchval(
             "select count(*) from actions where case_key = $1 and starts_with(name, $2)", self.key, f"{request} #"
         )

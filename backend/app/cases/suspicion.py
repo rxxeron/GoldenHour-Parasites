@@ -54,12 +54,12 @@ class Assessment:
 def assess(
     account: Account, statement: list[Entry], payment_ref: str, usual: OrdinaryActivity | None, now: datetime
 ) -> Assessment:
-    payment = next(entry for entry in statement if entry.ref == payment_ref)
+    payment = next((entry for entry in statement if entry.ref == payment_ref), None)
     tonight = [entry for entry in statement if entry.at > now - TONIGHT]
     signs = [
-        *_dealings_with_payer(payment),
-        *_size_of_payment(account, payment, usual),
-        *_busier_than_usual(account, tonight),
+        *([] if payment is None else _dealings_with_payer(payment)),
+        *([] if payment is None else _size_of_payment(account, payment, usual)),
+        *_busier_than_usual(account, tonight, usual),
         *_strangers(account, statement, tonight),
         *_leaves_at_once(tonight),
         *_sim_change(account, now),
@@ -96,10 +96,11 @@ def _usual_month(account: Account) -> int:
     return sum(past) // len(past) if past else 0
 
 
-def _busier_than_usual(account: Account, tonight: list[Entry]) -> list[Sign]:
-    received, usual_month = sum(entry.amount for entry in tonight if entry.incoming), _usual_month(account)
+def _busier_than_usual(account: Account, tonight: list[Entry], usual: OrdinaryActivity | None = None) -> list[Sign]:
+    received = sum(entry.amount for entry in tonight if entry.incoming)
+    usual_month = _usual_month(account) or (usual.month_in if usual else 0)
     signs = []
-    if received >= 2 * usual_month:
+    if usual_month > 0 and received >= 2 * usual_month:
         weight = 2 if received >= 4 * usual_month else 1
         text = f"it received {received:,} Tk tonight, and a usual month is {usual_month:,} Tk"
         signs.append(Sign(weight, text, name="BUSIER_THAN_USUAL"))

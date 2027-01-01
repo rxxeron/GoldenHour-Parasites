@@ -20,6 +20,7 @@ class TheftCase:
     def __init__(self, case: CaseFile):
         self._case = case
         self._tasks: dict[str, asyncio.Task] = {}
+        self._secured: dict[str, int] = {}
 
     async def work(self) -> None:
         theft = await find_theft(self._case)
@@ -47,12 +48,24 @@ class TheftCase:
         while True:
             freezer.picture = picture
             temporary = {money.account_id for money in await case.held_money() if money.kind == "TEMPORARY"}
-            loose = {account_id for account_id in picture.trail.holdings if await freezer.loose_in(account_id)}
+            loose_amounts = {
+                account_id: amount
+                for account_id in picture.trail.holdings
+                if (amount := await freezer.loose_in(account_id))
+            }
+            loose = set(loose_amounts)
             for account_id in loose:
                 self._start(f"watch {account_id}", self._watch(account_id))
             for account_id in loose | temporary:
                 if account_id in temporary or picture.verdict(account_id) is Verdict.CRIMINAL:
-                    self._start(f"secure {account_id}", freezer.secure(account_id))
+                    loose_amount = loose_amounts.get(account_id, 0)
+                    running = self._tasks.get(f"secure {account_id}")
+                    if running is not None and not running.done():
+                        continue
+                    if account_id not in temporary and self._secured.get(account_id) == loose_amount:
+                        continue
+                    self._secured[account_id] = loose_amount
+                    self._tasks[f"secure {account_id}"] = asyncio.create_task(freezer.secure(account_id))
             freezing = any(name.startswith("secure") and not task.done() for name, task in self._tasks.items())
             in_review = any(money.status == "UNDER_REVIEW" for money in await case.held_money())
             may_be_theft = not regrets_own_payment(theft.victim.facts)
