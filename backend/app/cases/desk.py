@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from datetime import datetime
 
 from app.cases import replies
@@ -9,12 +10,13 @@ from app.cases.casefile import CaseFile, Tools
 from app.cases.release import ReleaseCase
 from app.cases.rule_change import confirm_again
 from app.cases.theft import TheftCase
-from app.cases.understand import TRANSFER_ID, understand
+from app.cases.understand import named_transfers, understand
 from app.engine import store
 from app.engine.store import Event, RunningRun
 from app.llm.costs import CaseRef, add_message_cost_to_case
 from app.llm.messages import MessageFacts
 from app.records import add_step
+from app.rules.questions import answer_question
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +61,8 @@ class Desk:
         elif facts.wants == "ACCOUNT_DETAILS" and facts.own_account is False:
             reason = "Only the owner may hear about an account"
             await self._reply(run, message["id"], replies.OWNER_ONLY[facts.language], reason)
+        elif facts.wants == "ASK_QUESTION":
+            await self._answer(run, message, facts)
         else:
             await self._reply(run, message["id"], replies.CANT_ANSWER_YET[facts.language], facts.summary)
 
@@ -145,9 +149,26 @@ class Desk:
             text = replies.REPORT_RECEIVED[facts.language]
             await self._reply(run, message_id, text, "The writer doesn't own the account", known["case_key"])
 
+    async def _answer(self, run: RunningRun, message: dict, facts: MessageFacts) -> None:
+        question = facts.question or message["text"]
+        answer = await answer_question(
+            self._tools.db,
+            self._tools.llm,
+            message["bank"],
+            question,
+            language=facts.language,
+            now=self._tools.clock.now(run.run_key),
+            case=CaseRef(run.run_key, message_id=message["id"]),
+        )
+        if answer:
+            await self._reply(run, message["id"], answer.text, f"They asked: {question}", documents=answer.sources)
+        else:
+            reason = f"No document or notice clearly answers this: {question}"
+            await self._reply(run, message["id"], replies.CANT_ANSWER_YET[facts.language], reason)
+
     async def _known_case(self, run: RunningRun, message: dict, facts: MessageFacts):
         """A case about the same theft: the same transfer, the same victim, or a relative of the victim."""
-        refs = TRANSFER_ID.findall(f"{message['transfer_ref']} {message['text']}")
+        refs = list(named_transfers(message["text"], message["transfer_ref"], facts))
         return await self._tools.db.fetchrow(
             """select distinct c.case_key, c.case_id, c.closed_at from cases c join messages m using (case_key)
                where c.run_key = $1 and c.kind = 'THEFT' and (
@@ -202,7 +223,13 @@ class Desk:
         await add_message_cost_to_case(self._tools.db, run_key=run.run_key, message_id=message_id, case_key=case_key)
 
     async def _reply(
-        self, run: RunningRun, message_id: str, text: str, reason: str, case_key: int | None = None
+        self,
+        run: RunningRun,
+        message_id: str,
+        text: str,
+        reason: str,
+        case_key: int | None = None,
+        documents: Sequence[str] = (),
     ) -> None:
         await self._tools.city.reply(run.run_id, message_id, text)
         await add_step(
@@ -215,6 +242,7 @@ class Desk:
             summary=f"Replied to {message_id}",
             result=text,
             reason=reason,
+            documents=documents,
         )
 
     def _start(self, case: CaseFile, kind: str) -> None:

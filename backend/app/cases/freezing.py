@@ -159,13 +159,13 @@ class Freezer:
         case = self._case
         needs_report = None
         while True:
-            rules = await self._rules(held.bank)
-            rule = next((rule for rule in rules if rule.document == held.basis), rules[0])
+            rule = await self._rule_behind(held)
             if needs_report is None:
                 needs_report = Evidence.POLICE_REPORT in rule.evidence_to_confirm(held.amount)
             minutes = RENEW_AFTER - (case.now - held.renewed_at).total_seconds() / 60
             report = await self._proof.police_report_within(minutes) if needs_report else None
             has_ended = False
+            rule = await self._rule_behind(held)  # The bank may have changed it while we waited
             if report or not needs_report:
                 result = await self._confirm(held, rule, [report] if report else [])
                 if result["status"] == "ACCEPTED":
@@ -185,6 +185,10 @@ class Freezer:
             if renewed is None:
                 return
             held = renewed
+
+    async def _rule_behind(self, held: HeldMoney) -> FreezeRule:
+        rules = await self._rules(held.bank)
+        return next((rule for rule in rules if rule.document == held.basis), rules[0])
 
     async def _rest_until_renewal(self, held: HeldMoney) -> None:
         """The caller may have answered at once that there is no report. Then there is still time left."""

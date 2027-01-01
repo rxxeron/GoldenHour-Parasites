@@ -22,6 +22,7 @@
 
 body,
 h1,
+h2,
 p,
 ul {
   margin: 0;
@@ -30,6 +31,10 @@ ul {
 
 h1 {
   font-size: 1.25rem;
+}
+
+h2 {
+  font-size: 1.05rem;
 }
 
 main {
@@ -169,4 +174,49 @@ button.link {
 
 .status.SUSPENDED {
   color: var(--bad);
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.inline-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+}
+
+.tag {
+  display: inline-block;
+  padding: 0.1rem 0.45rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: 0.25rem;
+}
+
+.tag.URGENT {
+  color: #ffffff;
+  background: var(--bad);
+  border-color: var(--bad);
+}
+
+.tag.UNSURE {
+  color: var(--wait);
+  background: #fdf3dc;
+  border-color: #e6c675;
+}
+
+.card .doubt {
+  color: var(--wait);
+  font-weight: 600;
+}
+
+.step-row {
+  align-items: flex-start;
 }
