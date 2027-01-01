@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from app.cases.casefile import CaseFile
 from app.cases.suspicion import Verdict, assess
+from app.db.pool import open_pool
 from app.engine import store
 from app.engine.ledger import Account, Entry
 from app.rules.model import OrdinaryActivity
@@ -107,3 +108,13 @@ async def test_next_name_reuses_in_flight_action_after_restart(db):
         {"status": "ACCEPTED"},
     )
     assert await case.next_name("renew F-1") == "renew F-1 #2"
+
+
+async def test_an_older_database_gets_the_time_of_rule_changes(db, database_url):
+    """Without it, a restart can't confirm the freezes that a rule change put under review."""
+    await db.execute("alter table rule_changes drop column changed_at")
+    again = await open_pool(database_url)
+    try:
+        assert await again.fetch("select changed_at from rule_changes") == []
+    finally:
+        await again.close()
