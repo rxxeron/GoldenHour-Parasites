@@ -60,6 +60,16 @@ Neon's circular says that a temporary freeze lasts 30 minutes. In our test the c
 
 **Rejected:** Letting a model write these replies. They would sound warmer, but one slip would break the privacy rules.
 
+## Answers to ordinary questions come only from the bank's own texts
+
+**Chosen:** A model first picks up to four fitting documents by title. A second call answers from those and from the notices that the bank has at that moment. It must name its sources, and officers see them in the recorded step. Code leaves out documents that aren't in force today or belong to another bank, and the fraud desk's manuals, which would teach a thief how freezes work.
+
+**Also checked in code:** A number of three digits or more in the answer must stand in the question or in the texts that the model got. Otherwise the caller hears that we can't give a sure answer.
+
+**Rejected:** Sending every document with every question, which costs several times more. Searching by words, because callers write Banglish and many documents are in English or Bangla.
+
+**Limit:** A wrong small number, such as "3 days" instead of "5 days", isn't caught. Announcements that start later, such as a branch that moves next week, get no answer until their day.
+
 ## The server decides what an officer sees
 
 **Chosen:** Every portal route checks who is asking before it answers, and takes the bank from the signed-in account, never from the request. The account is read again for each request, so approving an officer or suspending a bank works at once. A test goes through every route and checks that none answers without a sign-in, and that an officer reaches no admin route.

@@ -45,6 +45,8 @@ Tests: `uv run pytest`. They use their own database on the same server.
    uv run --script scripts/try_models.py
    ```
 
+`uv run python -m scripts.try_questions` shows how the models answer a few ordinary questions. Start the backend once before, so that the bank documents are in the database.
+
 ## Where things are
 
 | Path | What it does |
