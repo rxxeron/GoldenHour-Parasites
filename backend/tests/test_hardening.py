@@ -127,3 +127,50 @@ def test_global_flood_stops_rotating_ip_bursts(monkeypatch):
         floods.not_a_flood(req)
     assert refused.value.status_code == 429
     assert refused.value.headers["Retry-After"] == "60"
+
+
+async def test_email_rejects_html_and_unicode_bidi_controls(monkeypatch):
+    monkeypatch.setattr(app.state, "db", None, raising=False)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://backend.test") as client:
+        for bad_email in (
+            "\u202e<script>alert(1)</script>@x.test",
+            "<img src=x>@bcb.test",
+            "user@localhost",
+            "user\x00@bcb.test",
+        ):
+            r = await client.post(
+                "/api/sign-up",
+                json={"email": bad_email, "password": "StrongPassword123!", "bank": "BCB"},
+            )
+            assert r.status_code == 422
+
+
+async def test_events_rejects_out_of_range_n_and_strips_nul_bytes(monkeypatch):
+    received: list[dict] = []
+
+    class FakeIntake:
+        async def receive(self, payload: dict) -> None:
+            received.append(payload)
+
+    monkeypatch.setattr(app.state, "settings", SimpleNamespace(city_key="test-city-key"), raising=False)
+    monkeypatch.setattr(app.state, "intake", FakeIntake(), raising=False)
+    headers = {"Authorization": "Bearer test-city-key"}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://backend.test") as client:
+        for bad in (
+            {"run_id": "R-1", "n": -1, "kind": "MESSAGE", "at": "2027-01-01T00:00:00Z"},
+            {"run_id": "R-1", "n": 2**31, "kind": "MESSAGE", "at": "2027-01-01T00:00:00Z"},
+            {"run_id": "", "n": 1, "kind": "MESSAGE", "at": "2027-01-01T00:00:00Z"},
+        ):
+            r = await client.post("/events", headers=headers, json=bad)
+            assert r.status_code == 422
+
+        ok = await client.post(
+            "/events",
+            headers=headers,
+            json={"run_id": "R-1", "n": 1, "kind": "MESSAGE", "at": "2027-01-01T00:00:00Z", "text": "hi\x00there"},
+        )
+        assert ok.status_code == 200
+        assert received == [
+            {"run_id": "R-1", "n": 1, "kind": "MESSAGE", "at": "2027-01-01T00:00:00Z", "text": "hithere"}
+        ]

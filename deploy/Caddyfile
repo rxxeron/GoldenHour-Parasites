@@ -11,6 +11,12 @@
 
 # Caddy gets the HTTPS certificate for SITE by itself.
 {$SITE} {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
 	# Every request, accepted or not: time, address, headers, status, size and how long it took.
 	# Caddy hides the Authorization and Cookie headers. What the city sent is in the events table.
 	log {
