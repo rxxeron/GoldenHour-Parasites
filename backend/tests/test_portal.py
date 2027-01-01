@@ -2,6 +2,7 @@
 
 import re
 import secrets
+from pathlib import Path
 
 import httpx
 import pytest
@@ -10,6 +11,8 @@ from fastapi import FastAPI
 from app.portal.api import router
 from app.portal.setup import prepare_portal
 from app.rules.documents import SCHEMA as DOCUMENTS_SCHEMA
+
+LLM_SCHEMA = (Path(__file__).parents[1] / "app/llm/schema.sql").read_text(encoding="utf-8")
 
 ADMIN = {"email": "admin@goldenhour.test", "password": secrets.token_urlsafe()}
 OFFICER = {"email": "officer@bcb.test", "password": secrets.token_urlsafe()}
@@ -256,6 +259,149 @@ async def test_cross_bank_case_hides_home_customer_details_and_blocks_unrelated_
     assert (await sky.get("/api/cases")).json() == []
     assert (await sky.get("/api/freezes")).json() == []
     assert (await sky.get(f"/api/cases/{case_key}")).status_code == 404
+
+
+async def theft_across_three_banks(db) -> int:
+    """85,000 Tk left Byte City Bank: 50,000 went on to Neon, and 35,000 to Doel, where 10,000 became cash."""
+    await db.execute(LLM_SCHEMA)
+    run_key = await db.fetchval("insert into runs (city_url, run_id) values ('http://city', 'R-9') returning run_key")
+    case_key = await db.fetchval(
+        """insert into cases (run_key, case_id, bank, customer_id, kind, unsure, stolen_amount, report_to_bank,
+                              opened_at)
+           values ($1, 'K-1', 'BCB', 'C-1', 'THEFT', 'Who owns NB-4471', 85000, 'Frozen in NB-4471', now())
+           returning case_key""",
+        run_key,
+    )
+    await db.execute(
+        """insert into messages (run_key, message_id, case_key, at, bank, customer_id, customer_name, accounts, body)
+           values ($1, 'MSG-1', $2, now(), 'BCB', 'C-1', 'Test Victim', '{BC-1029}', 'My money is gone')""",
+        run_key,
+        case_key,
+    )
+    await db.execute(
+        """insert into steps (run_key, case_key, at, kind, summary, result, reason, documents, evidence) values
+           ($1, $2, now(), 'ANSWER', 'Asked for HOW_IT_HAPPENED', 'A man called me', null, '{}', '{ST-4}'),
+           ($1, $2, now(), 'DECISION', 'Asked NEON to freeze 50,000 Tk in NB-4471', null,
+            'the money came straight on from BC-2207', '{NB-C14}', '{TX-1,NB-4471}'),
+           ($1, $2, now(), 'FREEZE', 'Answer', 'REJECTED: EVIDENCE_MISSING', null, '{}', '{}'),
+           ($1, $2, now(), 'FREEZE', 'Answer after asking again', 'ACCEPTED', null, '{}', '{}')""",
+        run_key,
+        case_key,
+    )
+    await db.execute(
+        """insert into movements (case_key, ref, at, amount, from_account, to_account, to_bank) values
+           ($1, 'TX-0', '2027-01-01T17:01Z', 85000, 'BC-1029', 'BC-2207', 'BCB'),
+           ($1, 'TX-1', '2027-01-01T17:04Z', 50000, 'BC-2207', 'NB-4471', 'NEON'),
+           ($1, 'TX-2', '2027-01-01T17:05Z', 35000, 'BC-2207', 'DW-0090', 'DOEL'),
+           ($1, 'TX-3', '2027-01-01T17:09Z', 10000, 'DW-0090', 'CASH', 'CASH')""",
+        case_key,
+    )
+    await db.execute(
+        """insert into freezes (run_key, freeze_id, case_key, bank, account_id, amount, kind, status, basis, since,
+                                renewed_at) values
+           ($1, 'F-1', $2, 'NEON', 'NB-4471', 50000, 'TEMPORARY', 'ACTIVE', 'NB-C14', now(), now()),
+           ($1, 'F-2', $2, 'DOEL', 'DW-0090', 20000, 'PERMANENT', 'ACTIVE', 'DW-C11', now(), now())""",
+        run_key,
+        case_key,
+    )
+    return case_key
+
+
+async def test_no_bank_sees_another_banks_accounts_or_the_victims_words(app, db):
+    case_key = await theft_across_three_banks(db)
+    bcb = await approved_officer(app, bank="BCB", email="officer@bcb.test")
+    neon = await approved_officer(app, bank="NEON", email="officer@neon.test")
+
+    for path in ("/api/cases", f"/api/cases/{case_key}"):
+        home, freezing = (await bcb.get(path)).text, (await neon.get(path)).text
+        assert "Test Victim" in home and "Test Victim" not in freezing
+        assert "NB-4471" not in home and "DW-0090" not in home
+        assert not re.search(r"(BC|DW)-\d{4}", freezing)
+
+    home, freezing = (await bcb.get(f"/api/cases/{case_key}")).text, (await neon.get(f"/api/cases/{case_key}")).text
+    assert "A man called me" in home and "My money is gone" in home and "BC-2207" in home
+    assert "A man called me" not in freezing and "My money is gone" not in freezing and "NB-4471" in freezing
+    assert "NB-C14" in home  # A document id looks like an account id, but isn't one
+
+
+async def test_the_money_map_shows_every_stop_and_what_was_frozen(app, db):
+    case_key = await theft_across_three_banks(db)
+    officer = await approved_officer(app)
+    case = (await officer.get(f"/api/cases/{case_key}")).json()
+    assert case["money"] == {"stolen": 85000, "frozen": 20000, "for_now": 50000, "cash": 10000, "loose": 5000}
+    assert [(s["bank"], s["account_id"], s["received"], s["frozen"], s["for_now"]) for s in case["trail"]["stops"]] == [
+        ("BCB", "BC-1029", 0, 0, 0),
+        ("BCB", "BC-2207", 85000, 0, 0),
+        ("NEON", None, 50000, 0, 50000),
+        ("DOEL", None, 35000, 20000, 0),
+        ("CASH", None, 10000, 0, 0),
+    ]
+    assert [(f["source"], f["target"]) for f in case["trail"]["flows"]] == [(0, 1), (1, 2), (1, 3), (3, 4)]
+
+
+async def test_cases_are_linked_by_a_criminal_account_but_not_by_cash_or_an_honest_one(app, db):
+    case_key = await theft_across_three_banks(db)
+    officer = await approved_officer(app)
+    run_key = await db.fetchval("select run_key from cases where case_key = $1", case_key)
+    for case_id, bank, account in (
+        ("K-2", "BCB", "DW-0090"),
+        ("K-3", "SKY", "DW-0090"),
+        ("K-4", "BCB", "CASH"),
+        ("K-5", "BCB", "NB-4471"),
+    ):
+        other = await db.fetchval(
+            """insert into cases (run_key, case_id, bank, customer_id, kind, opened_at)
+               values ($1, $2, $3, 'C-2', 'THEFT', now()) returning case_key""",
+            run_key,
+            case_id,
+            bank,
+        )
+        await db.execute(
+            """insert into movements (case_key, ref, at, amount, from_account, to_account, to_bank)
+               values ($1, 'TX-9', now(), 100, 'BC-1', $2, 'X')""",
+            other,
+            account,
+        )
+    await db.execute(
+        """insert into steps (run_key, case_key, at, kind, summary, result, evidence)
+           values ($1, $2, now(), 'ASSESS', 'Checked', 'HONEST (score -2)', '{NB-4471}')""",
+        run_key,
+        case_key,
+    )
+    case = (await officer.get(f"/api/cases/{case_key}")).json()
+    assert [linked["case_id"] for linked in case["linked"]] == ["K-2"]
+    assert case["linked_elsewhere"] == 1
+
+
+async def test_only_a_bank_in_the_case_can_correct_a_step(app, db):
+    case_key = await theft_across_three_banks(db)
+    step_key = await db.fetchval("select step_key from steps where case_key = $1 and kind = 'DECISION'", case_key)
+    bcb = await approved_officer(app, bank="BCB", email="officer@bcb.test")
+    sky = await approved_officer(app, bank="SKY", email="officer@sky.test")
+    path = f"/api/steps/{step_key}/corrections"
+    assert (await sky.post(path, json={"why": "No"})).status_code == 404
+    assert (await bcb.post(path, json={"why": "  "})).status_code == 422
+    assert (await bcb.post(path, json={"why": "This is a shop"})).status_code == 201
+    steps = (await bcb.get(f"/api/cases/{case_key}")).json()["steps"]
+    assert [c["why"] for step in steps for c in step["corrections"]] == ["This is a shop"]
+
+
+async def test_the_admin_sees_activity_failures_and_costs(app, db):
+    case_key = await theft_across_three_banks(db)
+    await db.execute(
+        """insert into llm_calls (run_key, case_key, task, model, input_tokens, cached_tokens, output_tokens, cost_usd,
+                                  took_ms)
+           select run_key, case_key, 'READ_MESSAGE', 'm', 1, 0, 1, 0.002, 5 from cases where case_key = $1""",
+        case_key,
+    )
+    admin = await sign_in(app, ADMIN)
+    activity = {row["bank"]: row for row in (await admin.get("/api/admin/activity")).json()}
+    assert len(activity) == 5
+    assert (activity["BCB"]["stolen"], activity["BCB"]["frozen"], activity["BCB"]["open_cases"]) == (85000, 20000, 1)
+    [failure] = (await admin.get("/api/admin/failures")).json()
+    assert (failure["kind"], failure["detail"], failure["solved"]) == ("REFUSED", "REJECTED: EVIDENCE_MISSING", True)
+    costs = (await admin.get("/api/admin/costs")).json()
+    assert costs["total_usd"] == costs["cases"][0]["usd"] == 0.002
 
 
 async def test_nobody_can_sign_up_as_an_admin_or_as_approved(app, db):

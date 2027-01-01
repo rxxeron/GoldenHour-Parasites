@@ -41,8 +41,18 @@ export interface BankDocument {
   run_id: string | null;
 }
 
+/** Whole Taka. `loose` is neither frozen nor known to be cashed out. */
+export interface Money {
+  stolen: number;
+  frozen: number;
+  for_now: number;
+  cash: number;
+  loose: number;
+}
+
 export interface CaseSummary {
   case_key: number;
+  run_key: number;
   run_id: string;
   case_id: string;
   bank: string;
@@ -56,6 +66,8 @@ export interface CaseSummary {
   closed_at: string | null;
   freeze_count: number;
   active_freeze_amount: number;
+  customer_name: string | null;
+  money: Money | null;
 }
 
 export interface Freeze {
@@ -84,6 +96,22 @@ export interface Step {
   documents: string[];
   evidence: string[];
   unsure: string | null;
+  corrections: { why: string; written_at: string }[];
+}
+
+/** An account that stolen money reached. Only its own bank gets the account's id. */
+export interface Stop {
+  bank: string;
+  account_id: string | null;
+  received: number;
+  frozen: number;
+  for_now: number;
+}
+
+/** `source` and `target` are positions in `stops`. */
+export interface Trail {
+  stops: Stop[];
+  flows: { source: number; target: number; amount: number; at: string }[];
 }
 
 export interface CaseDetail {
@@ -104,6 +132,40 @@ export interface CaseDetail {
   report_to_bank: string | null;
   freezes: Freeze[];
   steps: Step[];
+  customer_name: string | null;
+  customer_wrote: string | null;
+  money: Money | null;
+  trail: Trail;
+  linked: { case_key: number; case_id: string; bank: string; stolen_amount: number | null }[];
+  linked_elsewhere: number;
+  llm_cost_usd: number;
+  llm_calls: number;
+}
+
+export interface BankActivity extends Money {
+  run_key: number;
+  run_id: string;
+  bank: string;
+  name: string;
+  cases: number;
+  open_cases: number;
+}
+
+export interface Failure {
+  run_key: number | null;
+  run_id: string | null;
+  at: string;
+  kind: "EVENT" | "REFUSED" | "LLM";
+  what: string;
+  detail: string;
+  solved: boolean;
+}
+
+export interface Costs {
+  total_usd: number;
+  case_count: number;
+  tasks: { task: string; calls: number; usd: number }[];
+  cases: { case_key: number; run_id: string; case_id: string; bank: string; calls: number; usd: number }[];
 }
 
 /** The message is always a sentence that we can show. `status` is 0 when there was no answer at all. */

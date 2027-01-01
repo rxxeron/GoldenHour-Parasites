@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AfterValidator, BaseModel, Field
 
-from app.portal import accounts, banks, cases, documents, notices
+from app.portal import accounts, activity, banks, cases, corrections, documents, notices
 from app.portal.access import COOKIE, ActiveOfficer, Database, SignedIn, admin
 
 
@@ -37,6 +37,10 @@ def _plain_text(text: str) -> str:
 class NoticeForm(BaseModel):
     title: Annotated[str, Field(max_length=200), AfterValidator(_plain_text)]
     body: Annotated[str, Field(max_length=4000), AfterValidator(_plain_text)]
+
+
+class CorrectionForm(BaseModel):
+    why: Annotated[str, Field(max_length=2000), AfterValidator(_plain_text)]
 
 
 router = APIRouter(prefix="/api")
@@ -131,6 +135,27 @@ async def get_case(case_key: int, officer: ActiveOfficer, db: Database) -> cases
 @router.get("/freezes")
 async def list_freezes(officer: ActiveOfficer, db: Database) -> list[cases.Freeze]:
     return await cases.list_freezes(db, officer.bank)
+
+
+@router.post("/steps/{step_key}/corrections", status_code=201)
+async def correct_step(step_key: int, form: CorrectionForm, officer: ActiveOfficer, db: Database) -> None:
+    if not await corrections.add(db, officer.bank, officer.user_key, step_key, form.why):
+        raise HTTPException(404, "There is no such step.")
+
+
+@admin_router.get("/activity")
+async def list_activity(db: Database) -> list[activity.BankActivity]:
+    return await activity.by_bank(db)
+
+
+@admin_router.get("/failures")
+async def list_failures(db: Database) -> list[activity.Failure]:
+    return await activity.failures(db)
+
+
+@admin_router.get("/costs")
+async def show_costs(db: Database) -> activity.Costs:
+    return await activity.costs(db)
 
 
 @admin_router.get("/officers")

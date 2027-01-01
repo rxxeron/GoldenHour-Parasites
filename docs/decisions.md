@@ -102,6 +102,22 @@ Neon's circular says that a temporary freeze lasts 30 minutes. In our test the c
 
 **Chosen:** A bank sees a case when its own customer opened it (`HOME`) or when we froze an account at that bank (`FREEZE_BANK`). Each bank sees only its own freezes and never another bank's account IDs. A `FREEZE_BANK` sees the case's investigation steps and rule basis, but not the home bank's customer ID, caller reply or bank report. An unrelated bank gets 404.
 
+The money map shows both banks every stop with its bank and amounts, but an account's id only to the bank that holds it. The server also replaces other banks' account ids inside the text of each step, and leaves out what the victim wrote and what we answered when a `FREEZE_BANK` reads it.
+
 **Why:** A bank whose customer's account was frozen must be able to audit why we froze it and which document allowed it, without exposing the victim's identity or private messages from the originating bank. Returning 404 to unrelated banks avoids revealing whether a case exists.
 
 **Rejected:** Hiding cross-bank cases from the receiving bank, which would leave officers with unexplained freezes. Sharing the entire case record across banks, which would leak customer IDs and replies across institutions.
+
+## Linked cases need a criminal account
+
+**Chosen:** Two cases of one run are linked when their stolen money reached the same account. Cash never links, and neither does an account that we judged honest. An officer can open a linked case only if it involves their bank, and otherwise sees just how many there are.
+
+**Why:** Many victims can pay the same busy shop, and everyone's cash looks alike. Those links would accuse innocent people.
+
+## Pages made to be read across a room
+
+**Chosen:** White pages, near-black text and nothing under 18 pixels. One bar with the same four colours shows everywhere how much stolen money is frozen, frozen for now, not frozen or taken as cash. Every colour also has its name in words.
+
+**Rejected:** A dark dashboard, which a projector washes out. A component library, because this design needs only a few plain parts.
+
+**Limit:** Live pages ask the server again every 5 seconds, so they can be that far behind.
