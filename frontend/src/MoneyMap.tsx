@@ -3,9 +3,9 @@ import { clock, taka, useBankNames } from "./words";
 
 const WIDTH = 248;
 const HEIGHT = 112;
-const GAP_X = 148;
-const GAP_Y = 28;
-const PAD_Y = 18;
+const GAP_X = 160;
+const GAP_Y = 32;
+const PAD_Y = 22;
 
 interface MoneyMapProps {
   trail: Trail;
@@ -13,14 +13,16 @@ interface MoneyMapProps {
   isTheft: boolean;
 }
 
-/** Draws the stolen money from account to account. A thicker line carries more money, with transfer labels on each edge. */
+/** Draws the stolen money from account to account. A thicker line carries more money, with non-overlapping labels. */
 export function MoneyMap({ trail, stolen, isTheft }: MoneyMapProps) {
   const names = useBankNames();
   const stops = arrange(trail);
-  const width = Math.max(...stops.map((stop) => stop.x)) + WIDTH;
-  const height = Math.max(...stops.map((stop) => stop.y)) + HEIGHT + PAD_Y;
-
+  const width = Math.max(...stops.map((stop) => stop.x), 0) + WIDTH;
+  const height = Math.max(...stops.map((stop) => stop.y), 0) + HEIGHT + PAD_Y;
   const base = Math.max(stolen, 1);
+
+  // Track placed pill Y positions in each horizontal corridor so crossing curves don't overlap labels.
+  const placedLabels: { x: number; y: number }[] = [];
 
   return (
     <div className="map-scroll" tabIndex={0} role="region" aria-label="Money trail">
@@ -29,15 +31,32 @@ export function MoneyMap({ trail, stolen, isTheft }: MoneyMapProps) {
           {trail.flows.map((flow, index) => {
             const [from, to] = [stops[flow.source], stops[flow.target]];
             if (!from || !to) return null;
-            const [x1, y1, x2, y2] = [from.x + WIDTH, from.y + HEIGHT / 2, to.x, to.y + HEIGHT / 2];
+            const forward = to.x >= from.x;
+            const x1 = forward ? from.x + WIDTH : from.x;
+            const y1 = from.y + HEIGHT / 2;
+            const x2 = forward ? to.x : to.x + WIDTH;
+            const y2 = to.y + HEIGHT / 2;
             const middle = (x1 + x2) / 2;
             const strokeWidth = Math.max(3, Math.min(20, (20 * flow.amount) / base));
             const label =
               to.bank === "CASH"
                 ? taka(flow.amount)
                 : `${flow.amount.toLocaleString("en-US")} Tk · ${clock(flow.at)}`;
-            const labelWidth = Math.max(76, label.length * 7.2 + 16);
-            const labelY = (y1 + y2) / 2 - (y1 === y2 ? strokeWidth / 2 + 16 : 0);
+            const labelWidth = Math.max(82, label.length * 7.8 + 18);
+
+            // Evaluate cubic Bezier midpoint and nudge vertically if another label occupies that spot.
+            const t = y1 === y2 ? 0.5 : 0.42;
+            const u = 1 - t;
+            const px = u * u * u * x1 + 3 * u * u * t * middle + 3 * u * t * t * middle + t * t * t * x2;
+            let py =
+              u * u * u * y1 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y2 - (y1 === y2 ? strokeWidth / 2 + 16 : 0);
+            for (const other of placedLabels) {
+              if (Math.abs(other.x - px) < labelWidth * 0.85 && Math.abs(other.y - py) < 28) {
+                py = other.y + 30;
+              }
+            }
+            placedLabels.push({ x: px, y: py });
+
             return (
               <g key={index} className="flow-edge">
                 <path
@@ -48,20 +67,20 @@ export function MoneyMap({ trail, stolen, isTheft }: MoneyMapProps) {
                   strokeOpacity={0.85}
                 />
                 <rect
-                  x={middle - labelWidth / 2}
-                  y={labelY - 12}
+                  x={px - labelWidth / 2}
+                  y={py - 13}
                   width={labelWidth}
-                  height={24}
-                  rx={12}
+                  height={26}
+                  rx={13}
                   fill="var(--page)"
                   stroke="var(--line-strong)"
                   strokeWidth={1.5}
                 />
                 <text
-                  x={middle}
-                  y={labelY + 4}
+                  x={px}
+                  y={py + 4}
                   textAnchor="middle"
-                  fontSize="12"
+                  fontSize="13"
                   fontWeight="700"
                   fill="var(--ink)"
                 >
@@ -112,17 +131,24 @@ function whatHappened(stop: Stop, trail: Trail, index: number, isTheft: boolean)
   return stop.verdict === "HONEST" ? "Looks honest" : `${taka(stop.received)} arrived`;
 }
 
-/** Puts each account one column after the account that first paid it, and centres every column. */
+/** Longest-path relaxation (bounded to stop cycles) puts every downstream account to the right of its sources. */
 function arrange(trail: Trail): (Stop & { x: number; y: number })[] {
+  const n = trail.stops.length;
   const column: number[] = trail.stops.map(() => 0);
-  const seen = new Set<number>();
-  for (const { source, target } of trail.flows) {
-    seen.add(source);
-    if (!seen.has(target)) column[target] = (column[source] ?? 0) + 1;
-    seen.add(target);
+  for (let pass = 0; pass < n; pass++) {
+    let changed = false;
+    for (const { source, target } of trail.flows) {
+      if (source === target) continue;
+      const next = (column[source] ?? 0) + 1;
+      if (next > (column[target] ?? 0) && next < n) {
+        column[target] = next;
+        changed = true;
+      }
+    }
+    if (!changed) break;
   }
   const size = (wanted: number) => column.filter((c) => c === wanted).length;
-  const tallest = Math.max(...column.map(size));
+  const tallest = Math.max(...column.map(size), 1);
   return trail.stops.map((stop, index) => {
     const c = column[index] ?? 0;
     const row = column.slice(0, index).filter((earlier) => earlier === c).length;

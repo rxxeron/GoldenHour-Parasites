@@ -24,5 +24,5 @@ export function useRun<T extends OfRun>(rows: T[] = []) {
       </select>
     </label>
   );
-  return { rows: rows.filter((row) => row.run_key === current), picker, selectedRunId };
+  return { rows: rows.filter((row) => row.run_key === current), picker, selectedRunId, selectedRunKey: current };
 }

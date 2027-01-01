@@ -36,6 +36,7 @@ class LinkedCase:
 
 @dataclass(frozen=True)
 class LinkedCluster:
+    run_key: int
     run_id: str
     account_id: str
     bank: str
@@ -186,6 +187,7 @@ async def list_linked_clusters(db: asyncpg.Pool, bank: str) -> list[LinkedCluste
         key = (row["run_key"], row["account_id"])
         if key not in clusters:
             clusters[key] = LinkedCluster(
+                run_key=row["run_key"],
                 run_id=row["run_id"],
                 account_id=row["account_id"],
                 bank=row["account_bank"],

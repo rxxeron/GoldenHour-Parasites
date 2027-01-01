@@ -1,6 +1,7 @@
 import { type SyntheticEvent, useState } from "react";
-import { ApiError, post, type ShouldBe, type Step } from "../api";
+import { ApiError, type BankDocument, post, type ShouldBe, type Step } from "../api";
 import { Chip } from "../Chip";
+import { findDocument } from "../DocumentModal";
 import { capital, clock, plain, type Tone, useBankNames } from "../words";
 
 const CAN_BE_WRONG = new Set(["ASSESS", "DECISION", "CLOSE"]);
@@ -17,6 +18,9 @@ interface StepRowProps {
   caseKey: number;
   step: Step;
   onCorrected: () => Promise<void>;
+  documents?: BankDocument[];
+  runKey?: number | null;
+  onOpenDoc?: (documentId: string) => void;
 }
 
 const OWNERS: Record<ShouldBe, string> = { HONEST: "an honest person", CRIMINAL: "a criminal" };
@@ -28,7 +32,7 @@ function otherVerdicts(step: Step): ShouldBe[] {
 }
 
 /** Step body inside a FlowTimeline node, with officer correction controls and learned lessons. */
-export function StepBody({ caseKey, step, onCorrected }: StepRowProps) {
+export function StepBody({ caseKey, step, onCorrected, documents = [], runKey, onOpenDoc }: StepRowProps) {
   const names = useBankNames();
   const [isCorrecting, setIsCorrecting] = useState(false);
   const verdict = VERDICTS.find(([start]) => step.result?.startsWith(start));
@@ -47,7 +51,7 @@ export function StepBody({ caseKey, step, onCorrected }: StepRowProps) {
       </div>
       {details && <p>{capital(plain(details, names))}</p>}
       {step.reason && <p className="soft">{capital(plain(step.reason, names))}.</p>}
-      <References name="Bank rule" items={step.documents} />
+      <References name="Supporting rule" items={step.documents} documents={documents} runKey={runKey} onOpenDoc={onOpenDoc} />
       <References name="Evidence" items={step.evidence} />
       {step.unsure && <p className="doubt">Unsure: {plain(step.unsure, names)}</p>}
       {step.learned_from && (
@@ -100,16 +104,34 @@ export function StepRow(props: StepRowProps) {
   );
 }
 
-function References({ name, items }: { name: string; items: string[] }) {
+function References({
+  name,
+  items,
+  documents = [],
+  runKey,
+  onOpenDoc,
+}: {
+  name: string;
+  items: string[];
+  documents?: BankDocument[];
+  runKey?: number | null;
+  onOpenDoc?: (documentId: string) => void;
+}) {
   if (items.length === 0) return null;
   return (
     <div className="line">
       <small>{name}</small>
-      {[...new Set(items)].map((item) => (
-        <span key={item} className="reference">
-          {item}
-        </span>
-      ))}
+      {[...new Set(items)].map((item) =>
+        onOpenDoc && findDocument(documents, item, runKey) ? (
+          <button key={item} type="button" className="rule-chip-btn" onClick={() => onOpenDoc(item)}>
+            {`${item} · Read`}
+          </button>
+        ) : (
+          <span key={item} className="reference" title={onOpenDoc ? "Partner bank rule" : undefined}>
+            {item}
+          </span>
+        ),
+      )}
     </div>
   );
 }

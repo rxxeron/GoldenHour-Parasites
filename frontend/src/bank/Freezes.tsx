@@ -3,6 +3,7 @@ import { Chip } from "../Chip";
 import { ListNote } from "../ListNote";
 import { LiveBadge } from "../LiveBadge";
 import { LIVE, useLoaded } from "../useLoaded";
+import { useRun } from "../useRun";
 import { clock, sentence, taka, type Tone } from "../words";
 
 const isHeld = (freeze: Freeze) => freeze.status === "ACTIVE" || freeze.status === "UNDER_REVIEW";
@@ -10,14 +11,22 @@ const sum = (freezes: Freeze[]) => freezes.reduce((total, freeze) => total + fre
 
 export function Freezes() {
   const freezes = useLoaded<Freeze[]>("/freezes", LIVE);
-  const held = freezes.data?.filter(isHeld) ?? [];
-  const ended = freezes.data?.filter((freeze) => !isHeld(freeze)) ?? [];
+  const { rows, picker, selectedRunId } = useRun(freezes.data);
+  const held = rows.filter(isHeld);
+  const ended = rows.filter((freeze) => !isHeld(freeze));
   const forNow = held.filter((freeze) => freeze.kind === "TEMPORARY");
   return (
     <>
       <div className="toolbar">
-        {held.length > 0 ? <h1 className="number">{taka(sum(held))} is frozen in your accounts</h1> : <h1>Freezes</h1>}
-        <LiveBadge updatedAt={freezes.updatedAt} onRefresh={() => void freezes.reload()} />
+        <div className="line">
+          {picker}
+          {held.length > 0 ? (
+            <h1 className="number">{taka(sum(held))} is frozen in your accounts</h1>
+          ) : (
+            <h1>{selectedRunId ? `Freezes in ${selectedRunId}` : "Freezes"}</h1>
+          )}
+        </div>
+        <LiveBadge updatedAt={freezes.updatedAt} error={freezes.error?.message} onRefresh={() => void freezes.reload()} />
       </div>
       {forNow.length > 0 && (
         <section className="panel red">

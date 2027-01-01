@@ -1,7 +1,8 @@
 import { type ReactNode, useState } from "react";
-import type { ActivityAiCall, AiCall, Step } from "./api";
+import type { ActivityAiCall, AdminCaseBrief, AiCall, BankDocument, CaseFile, Step } from "./api";
 import { Chip } from "./Chip";
-import { capital, clock, dollars, plain, type Tone, useBankNames } from "./words";
+import { findDocument } from "./DocumentModal";
+import { capital, clock, count, dollars, outcome, plain, taka, type Tone, useBankNames } from "./words";
 
 export type Actor = "ai" | "code" | "bank" | "customer" | "system";
 
@@ -9,38 +10,43 @@ export interface ActorMeta {
   actor: Actor;
   who: string;
   role: string;
-  short: string;
 }
 
 export const AI_TASKS: Record<string, { label: string; role: string }> = {
-  READ_MESSAGE: { label: "Parsed caller message into structured facts", role: "Fact extraction" },
+  READ_MESSAGE: { label: "Parsed caller message into facts", role: "Fact extraction" },
   READ_FILE: { label: "Read receipt or police report", role: "Document OCR" },
-  CHECK_FILE: { label: "Double-checked numbers in scan", role: "Cross-check" },
+  CHECK_FILE: { label: "Cross-checked numbers in scan", role: "Cross-check" },
   COPY_DOCUMENT: { label: "Transcribed scanned bank document", role: "Rule digitization" },
   READ_RULE: { label: "Interpreted bank rule change", role: "Rule analysis" },
   CHOOSE_DOCUMENTS: { label: "Selected relevant bank rules", role: "Retrieval" },
   ANSWER_QUESTION: { label: "Drafted customer question answer", role: "Drafting" },
-  CHECK_STORY: { label: "Verified caller explanation against records", role: "Story check" },
+  CHECK_STORY: { label: "Verified caller explanation", role: "Story check" },
+  CHECK_NOTE: { label: "Compared caller story against payment note", role: "Payment note check" },
   SECOND_OPINION: { label: "Estimated theft likelihood", role: "Advisory only" },
 };
 
-export function actorOfStep(kind: string, bankName?: string | null): ActorMeta {
+export function actorOfStep(kind: string, attachedAi?: FlowAiLike[]): ActorMeta {
   switch (kind) {
-    case "ADVICE":
-      return { actor: "ai", who: "AI Advisor", role: "Advisory only", short: "AI" };
+    case "ADVICE": {
+      const model = attachedAi?.find((c) => c.task === "SECOND_OPINION")?.model;
+      return {
+        actor: "ai",
+        who: model ? `AI Advisor · ${model}` : "AI Advisor",
+        role: "Advisory only",
+      };
+    }
     case "ASSESS":
-      return { actor: "code", who: "Rule Engine (Code)", role: "Account scoring", short: "Code" };
+      return { actor: "code", who: "Rule Engine (Code)", role: "Account check" };
     case "DECISION":
-      return { actor: "code", who: "Rule Engine (Code)", role: "Final decision", short: "Code" };
+      return { actor: "code", who: "Rule Engine (Code)", role: "Final decision" };
     case "CLOSE":
-      return { actor: "code", who: "Rule Engine (Code)", role: "Case closed", short: "Code" };
+      return { actor: "code", who: "Rule Engine (Code)", role: "Case closed" };
     case "FREEZE":
     case "RELEASE":
       return {
         actor: "bank",
-        who: bankName ? `Bank API · ${bankName}` : "Bank API",
-        role: kind === "FREEZE" ? "Freeze execution" : "Release execution",
-        short: "Bank",
+        who: "Bank API",
+        role: kind === "FREEZE" ? "Freeze executed" : "Release executed",
       };
     case "MESSAGE":
     case "ANSWER":
@@ -49,11 +55,10 @@ export function actorOfStep(kind: string, bankName?: string | null): ActorMeta {
       return {
         actor: "customer",
         who: "Customer",
-        role: kind === "MESSAGE" ? "Initial report" : kind === "ANSWER" ? "Follow-up reply" : "Evidence",
-        short: "User",
+        role: kind === "MESSAGE" ? "Initial report" : kind === "ANSWER" ? "Follow-up reply" : "Supporting proof",
       };
     default:
-      return { actor: "system", who: "Golden Hour System", role: "Notification", short: "Sys" };
+      return { actor: "system", who: "Golden Hour System", role: "Reply" };
   }
 }
 
@@ -64,10 +69,18 @@ export function describeAiCall(task: string, model: string): { meta: ActorMeta; 
       actor: "ai",
       who: `AI · ${model}`,
       role: info.role,
-      short: "AI",
     },
     title: info.label,
   };
+}
+
+export function labelEvidence(ref: string): string {
+  if (/^TX-/i.test(ref)) return `Transfer ${ref}`;
+  if (/^MSG-/i.test(ref)) return `Message ${ref}`;
+  if (/^ST-/i.test(ref)) return `Caller statement ${ref}`;
+  if (/^FZ-/i.test(ref)) return `Freeze ${ref}`;
+  if (/^(BC|DW|NB|OH|SK)-\d+$/i.test(ref)) return `Account ${ref}`;
+  return ref;
 }
 
 export interface FlowStepLike {
@@ -93,8 +106,8 @@ export type FlowAiLike = (AiCall | ActivityAiCall) & {
 };
 
 type TimelineEntry =
-  | { id: string; sortAt: number; displayAt: string; actor: Actor; kind: "step"; step: FlowStepLike }
-  | { id: string; sortAt: number; displayAt: string; actor: "ai"; kind: "ai"; call: FlowAiLike };
+  | { id: string; sortAt: number; seq: number; displayAt: string; actor: Actor; kind: "step"; step: FlowStepLike; ai: FlowAiLike[] }
+  | { id: string; sortAt: number; seq: number; displayAt: string; actor: "ai"; kind: "ai"; call: FlowAiLike };
 
 const VERDICTS: [start: string, words: string, tone: Tone][] = [
   ["CRIMINAL", "Looks criminal", "urgent"],
@@ -104,17 +117,269 @@ const VERDICTS: [start: string, words: string, tone: Tone][] = [
   ["REJECTED", "Refused", "urgent"],
 ];
 
+/** Pick the candidate step whose recorded timestamp is closest to the AI call, preventing multi-caller piling on step 0. */
+function pickClosestStep(candidates: FlowStepLike[], callAtMs: number): FlowStepLike | undefined {
+  if (candidates.length === 0) return undefined;
+  if (candidates.length === 1) return candidates[0];
+  let best = candidates[0];
+  let bestDiff = Math.abs((Date.parse(best!.recorded_at ?? best!.at) || 0) - callAtMs);
+  for (let i = 1; i < candidates.length; i++) {
+    const candidate = candidates[i]!;
+    const diff = Math.abs((Date.parse(candidate.recorded_at ?? candidate.at) || 0) - callAtMs);
+    if (diff < bestDiff) {
+      best = candidate;
+      bestDiff = diff;
+    }
+  }
+  return best;
+}
+
+/** Attach AI calls to the case step they powered so there are no duplicate cards or clock jumps. */
+function mergeStepsAndAi(steps: FlowStepLike[], aiCalls: FlowAiLike[], mergeIntoSteps: boolean): TimelineEntry[] {
+  const orderedSteps = [...steps].sort((a, b) => a.step_key - b.step_key);
+  const attached = new Map<number, FlowAiLike[]>();
+  const standaloneAi: FlowAiLike[] = [];
+
+  if (mergeIntoSteps && orderedSteps.length > 0) {
+    const byKind = (kind: string) => orderedSteps.filter((s) => s.kind === kind);
+    const attach = (candidates: FlowStepLike[], call: FlowAiLike) => {
+      const target = pickClosestStep(candidates, Date.parse(call.at) || 0);
+      if (!target) {
+        standaloneAi.push(call);
+        return;
+      }
+      const list = attached.get(target.step_key) ?? [];
+      list.push(call);
+      attached.set(target.step_key, list);
+    };
+
+    for (const call of [...aiCalls].sort((a, b) => a.call_key - b.call_key)) {
+      if (call.task === "SECOND_OPINION") {
+        attach(byKind("ADVICE"), call);
+      } else if (call.task === "READ_MESSAGE") {
+        attach(byKind("MESSAGE"), call);
+      } else if (call.task === "READ_FILE" || call.task === "CHECK_FILE") {
+        const files = byKind("FILE");
+        attach(files.length > 0 ? files : byKind("MESSAGE"), call);
+      } else if (call.task === "CHECK_NOTE") {
+        const notes = byKind("NOTE");
+        const assess = byKind("ASSESS");
+        attach(notes.length > 0 ? notes : assess.length > 0 ? assess : byKind("ANSWER"), call);
+      } else if (call.task === "CHECK_STORY") {
+        const answers = byKind("ANSWER");
+        attach(answers.length > 0 ? answers : byKind("DECISION"), call);
+      } else {
+        standaloneAi.push(call);
+      }
+    }
+  } else {
+    standaloneAi.push(...aiCalls);
+  }
+
+  return [
+    ...orderedSteps.map((step): TimelineEntry => {
+      const ai = attached.get(step.step_key) ?? [];
+      const meta = actorOfStep(step.kind, ai);
+      return {
+        id: `step-${step.step_key}`,
+        sortAt: Date.parse(step.recorded_at ?? step.at) || 0,
+        seq: step.step_key,
+        displayAt: step.at,
+        actor: meta.actor,
+        kind: "step",
+        step,
+        ai,
+      };
+    }),
+    ...standaloneAi.map((call): TimelineEntry => ({
+      id: `ai-${call.call_key}`,
+      sortAt: Date.parse(call.at) || 0,
+      seq: call.call_key,
+      displayAt: call.at,
+      actor: "ai",
+      kind: "ai",
+      call,
+    })),
+  ];
+}
+
 export function ResponsibilityStrip() {
   return (
     <div className="responsibility-strip" aria-label="Who makes decisions">
       <span className="actor-badge ai">AI Models</span>
-      <span className="soft">extract facts &amp; advise</span>
+      <span className="soft">read messages &amp; advise</span>
       <span className="flow-arrow" aria-hidden="true">→</span>
       <span className="actor-badge code">Rule Engine (Code)</span>
-      <span className="soft">makes every freeze/release decision</span>
+      <span className="soft">decides under bank rules</span>
       <span className="flow-arrow" aria-hidden="true">→</span>
       <span className="actor-badge bank">Bank API</span>
-      <span className="soft">executes action</span>
+      <span className="soft">executes freeze / release</span>
+    </div>
+  );
+}
+
+export function CaseStoryBrief({ brief }: { brief: AdminCaseBrief }) {
+  const names = useBankNames();
+  const badge = brief.outcome ? outcome(brief.outcome) : null;
+  const bankName = names[brief.bank] ?? brief.bank;
+  const headline =
+    brief.kind === "RELEASE"
+      ? `${brief.customer_name ?? "Customer"} asked to release frozen funds`
+      : brief.stolen_amount
+        ? `${brief.customer_name ?? "Customer"} reported ${taka(brief.stolen_amount)} stolen`
+        : `${brief.customer_name ?? "Customer"} reported a theft`;
+
+  return (
+    <div className="story-brief">
+      <div className="line">
+        <div className="grow">
+          <span className="role-tag">{`Case ${brief.case_id} · ${bankName} · Run ${brief.run_id}`}</span>
+          <h3>{headline}</h3>
+        </div>
+        {brief.stolen_amount ? (
+          <strong className="brief-amount">{`${taka(brief.frozen_amount)} frozen`}</strong>
+        ) : null}
+        {badge ? <Chip tone={badge[1]}>{badge[0]}</Chip> : <Chip tone="working">In progress</Chip>}
+      </div>
+      {(brief.customer_wrote || brief.report_to_bank || brief.message_to_caller) && (
+        <div className="brief-grid">
+          {brief.customer_wrote && (
+            <div className="brief-box">
+              <span className="brief-label">What the customer wrote</span>
+              <p>{brief.customer_wrote}</p>
+            </div>
+          )}
+          {(brief.report_to_bank || brief.message_to_caller) && (
+            <div className="brief-box">
+              <span className="brief-label">
+                {brief.report_to_bank ? "Decision summary / bank report" : "Reply sent to customer"}
+              </span>
+              <p>{plain(brief.report_to_bank ?? brief.message_to_caller ?? "", names)}</p>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface SupportingDocsPanelProps {
+  steps: FlowStepLike[];
+  aiCalls: FlowAiLike[];
+  files?: CaseFile[];
+  freezeBases?: string[];
+  documents?: BankDocument[];
+  runKey?: number | null;
+  onOpenDoc?: (documentId: string) => void;
+}
+
+export function SupportingDocsPanel({
+  steps,
+  aiCalls,
+  files = [],
+  freezeBases = [],
+  documents = [],
+  runKey,
+  onOpenDoc,
+}: SupportingDocsPanelProps) {
+  const names = useBankNames();
+  const ruleIds = [...new Set([...steps.flatMap((s) => s.documents ?? []), ...freezeBases])];
+  const evidenceIds = [...new Set(steps.flatMap((s) => s.evidence ?? []))];
+
+  return (
+    <div className="support-grid" aria-label="Supporting documents, files, and AI models">
+      <section className="support-box">
+        <div className="support-head">
+          <span className="kpi-label">Supporting bank rules</span>
+          <small>{ruleIds.length}</small>
+        </div>
+        {ruleIds.length === 0 ? (
+          <p className="soft">No bank freeze rule was needed for this case.</p>
+        ) : (
+          <ul className="support-list">
+            {ruleIds.map((docId) => {
+              const doc = findDocument(documents, docId, runKey);
+              return (
+                <li key={docId}>
+                  {doc && onOpenDoc ? (
+                    <button type="button" className="doc-link-btn" onClick={() => onOpenDoc(docId)}>
+                      <strong>{docId}</strong>
+                      <span>{doc.title}</span>
+                      <span className="doc-cta">Read →</span>
+                    </button>
+                  ) : (
+                    <div className="doc-readonly">
+                      <strong>{docId}</strong>
+                      <small>{doc ? doc.title : "Partner bank rule (private)"}</small>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section className="support-box">
+        <div className="support-head">
+          <span className="kpi-label">Uploaded files &amp; evidence</span>
+          <small>{files.length + evidenceIds.length}</small>
+        </div>
+        {files.length === 0 && evidenceIds.length === 0 ? (
+          <p className="soft">No files or transaction evidence recorded.</p>
+        ) : (
+          <div className="stack tight">
+            {files.length > 0 && (
+              <ul className="support-list">
+                {files.map((file) => (
+                  <li key={file.id} className="file-pill">
+                    <span className="file-tag">FILE</span>
+                    <strong>{file.name}</strong>
+                    {file.content_type && <small>{file.content_type.replace("application/", "").toUpperCase()}</small>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {evidenceIds.length > 0 && (
+              <div className="evidence-wrap">
+                {evidenceIds.map((ev) => (
+                  <span key={ev} className="reference">
+                    {labelEvidence(plain(ev, names))}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="support-box">
+        <div className="support-head">
+          <span className="kpi-label">AI models vs. Code</span>
+          <small>{count(aiCalls.length, "AI call")}</small>
+        </div>
+        <ul className="support-list">
+          {aiCalls.map((call) => {
+            const info = AI_TASKS[call.task];
+            return (
+              <li key={call.call_key} className="ai-summary-row">
+                <div>
+                  <span className="actor-badge ai">{call.model}</span>
+                  <small>{info ? info.role : call.task}</small>
+                </div>
+                <small>{`${call.took_ms} ms · ${dollars(call.cost_usd)}`}</small>
+              </li>
+            );
+          })}
+          <li className="ai-summary-row">
+            <div>
+              <span className="actor-badge code">Rule Engine</span>
+              <small>Final freeze / release decision</small>
+            </div>
+            <small>Deterministic</small>
+          </li>
+        </ul>
+      </section>
     </div>
   );
 }
@@ -129,31 +394,55 @@ interface PipelineStage {
 
 export function CasePipelineRibbon({ steps, aiCalls }: { steps: FlowStepLike[]; aiCalls: FlowAiLike[] }) {
   const names = useBankNames();
-  const intakeStep = steps.find((s) => s.kind === "MESSAGE");
+  const ordered = [...steps].sort((a, b) => a.step_key - b.step_key);
+  const intakeStep = ordered.find((s) => s.kind === "MESSAGE");
   const parseCall = aiCalls.find((c) => c.task === "READ_MESSAGE" || c.task === "READ_FILE");
-  const adviceStep = steps.find((s) => s.kind === "ADVICE");
-  const adviceCall = aiCalls.find((c) => c.task === "SECOND_OPINION" || c.task === "CHECK_STORY");
-  const assessStep = steps.find((s) => s.kind === "ASSESS");
-  const decisionStep = steps.find((s) => s.kind === "DECISION");
-  const bankStep = steps.find((s) => s.kind === "FREEZE" || s.kind === "RELEASE");
-  const closeStep = steps.find((s) => s.kind === "CLOSE");
+  const adviceStep = ordered.find((s) => s.kind === "ADVICE");
+  const adviceCall = aiCalls.find((c) => c.task === "SECOND_OPINION" || c.task === "CHECK_STORY" || c.task === "CHECK_NOTE");
+  const assessSteps = ordered.filter((s) => s.kind === "ASSESS");
+  const decisionSteps = ordered.filter((s) => s.kind === "DECISION");
+  const bankSteps = ordered.filter((s) => s.kind === "FREEZE" || s.kind === "RELEASE");
+  const closeStep = ordered.find((s) => s.kind === "CLOSE");
+
+  const acceptedBank = bankSteps.filter((s) => (s.result ?? "").startsWith("ACCEPTED"));
+  const rejectedBank = bankSteps.filter((s) => (s.result ?? "").startsWith("REJECTED"));
+  const actionWord = bankSteps.some((s) => s.kind === "RELEASE") ? "release" : "freeze";
+
+  let bankDetail = closeStep ? "No freeze needed" : "Waiting";
+  let bankStatus: PipelineStage["status"] = "idle";
+  if (acceptedBank.length > 0) {
+    bankStatus = "done";
+    bankDetail =
+      rejectedBank.length > 0
+        ? `${count(acceptedBank.length, actionWord)} accepted (after retry)`
+        : `${count(acceptedBank.length, actionWord)} accepted`;
+  } else if (rejectedBank.length > 0) {
+    bankStatus = "warn";
+    bankDetail = `${count(rejectedBank.length, actionWord)} refused`;
+  } else if (bankSteps.length > 0) {
+    bankStatus = "done";
+    bankDetail = `${count(bankSteps.length, actionWord)} sent`;
+  }
+
+  const lastDecision = decisionSteps[decisionSteps.length - 1];
+  const lastAssess = assessSteps[assessSteps.length - 1];
 
   const stages: PipelineStage[] = [
     {
       label: "1. Intake",
-      actor: parseCall ? "ai" : "customer",
+      actor: "customer",
       who: parseCall ? `Customer + ${parseCall.model}` : "Customer",
-      detail: intakeStep ? plain(intakeStep.summary, names) : parseCall ? "Message parsed" : "Pending",
+      detail: intakeStep ? plain(intakeStep.summary, names) : "Waiting",
       status: intakeStep || parseCall ? "done" : "idle",
     },
     {
-      label: "2. AI Check",
+      label: "2. AI Advice",
       actor: "ai",
       who: adviceCall ? adviceCall.model : "AI Advisor",
       detail: adviceStep?.result
-        ? `${adviceStep.result} (advisory)`
+        ? `${adviceStep.result} (advisory only)`
         : adviceCall
-          ? `${AI_TASKS[adviceCall.task]?.role ?? "Advised"} (${adviceCall.took_ms} ms)`
+          ? `${AI_TASKS[adviceCall.task]?.role ?? "Verified"}`
           : "Not needed",
       status: adviceStep || adviceCall ? "done" : "idle",
     },
@@ -161,27 +450,19 @@ export function CasePipelineRibbon({ steps, aiCalls }: { steps: FlowStepLike[]; 
       label: "3. Code Decision",
       actor: "code",
       who: "Rule Engine (Code)",
-      detail: decisionStep
-        ? plain(decisionStep.summary, names)
-        : assessStep?.result
-          ? plain(assessStep.result, names)
+      detail: lastDecision
+        ? plain(lastDecision.summary, names)
+        : lastAssess?.result
+          ? plain(lastAssess.result, names)
           : "Pending",
-      status: decisionStep || assessStep ? "done" : "idle",
+      status: lastDecision || lastAssess ? "done" : "idle",
     },
     {
       label: "4. Bank Action",
       actor: "bank",
       who: "Bank API",
-      detail: bankStep
-        ? `${bankStep.kind === "RELEASE" ? "Release" : "Freeze"}: ${bankStep.result ?? "Sent"}`
-        : closeStep
-          ? "No freeze needed"
-          : "Waiting",
-      status: bankStep
-        ? (bankStep.result ?? "").startsWith("REJECTED")
-          ? "warn"
-          : "done"
-        : "idle",
+      detail: bankDetail,
+      status: bankStatus,
     },
     {
       label: "5. Outcome",
@@ -216,53 +497,53 @@ export function CasePipelineRibbon({ steps, aiCalls }: { steps: FlowStepLike[]; 
 interface FlowTimelineProps {
   steps: FlowStepLike[];
   aiCalls: FlowAiLike[];
+  documents?: BankDocument[];
+  runKey?: number | null;
   showCaseMeta?: boolean;
+  mergeAiIntoSteps?: boolean;
   defaultNewestFirst?: boolean;
+  onOpenDoc?: (documentId: string) => void;
   renderStepBody?: (step: FlowStepLike, index: number) => ReactNode;
 }
 
 export function FlowTimeline({
   steps,
   aiCalls,
+  documents = [],
+  runKey,
   showCaseMeta = false,
+  mergeAiIntoSteps = true,
   defaultNewestFirst = false,
+  onOpenDoc,
   renderStepBody,
 }: FlowTimelineProps) {
   const names = useBankNames();
   const [actorFilter, setActorFilter] = useState<Actor | "all">("all");
   const [newestFirst, setNewestFirst] = useState(defaultNewestFirst);
 
-  const entries: TimelineEntry[] = [
-    ...steps.map((step): TimelineEntry => {
-      const meta = actorOfStep(step.kind, step.bank ? names[step.bank] ?? step.bank : null);
-      return {
-        id: `step-${step.step_key}`,
-        sortAt: Date.parse(step.recorded_at ?? step.at) || 0,
-        displayAt: step.at,
-        actor: meta.actor,
-        kind: "step",
-        step,
-      };
-    }),
-    ...aiCalls.map((call): TimelineEntry => ({
-      id: `ai-${call.call_key}`,
-      sortAt: Date.parse(call.at) || 0,
-      displayAt: call.at,
-      actor: "ai",
-      kind: "ai",
-      call,
-    })),
-  ].sort((a, b) => (newestFirst ? b.sortAt - a.sortAt : a.sortAt - b.sortAt));
+  const entries = mergeStepsAndAi(steps, aiCalls, mergeAiIntoSteps).sort((a, b) => {
+    // Inside a single case (merged), step_key is the authoritative sequence; in global stream, sort by time then seq.
+    if (mergeAiIntoSteps && a.kind === "step" && b.kind === "step") {
+      return newestFirst ? b.seq - a.seq : a.seq - b.seq;
+    }
+    const diff = newestFirst ? b.sortAt - a.sortAt : a.sortAt - b.sortAt;
+    return diff !== 0 ? diff : newestFirst ? b.seq - a.seq : a.seq - b.seq;
+  });
 
   const counts = {
     all: entries.length,
-    ai: entries.filter((e) => e.actor === "ai").length,
+    ai: entries.filter((e) => e.actor === "ai" || (e.kind === "step" && e.ai.length > 0)).length,
     code: entries.filter((e) => e.actor === "code").length,
     bank: entries.filter((e) => e.actor === "bank").length,
     customer: entries.filter((e) => e.actor === "customer").length,
   };
 
-  const visible = actorFilter === "all" ? entries : entries.filter((entry) => entry.actor === actorFilter);
+  const visible =
+    actorFilter === "all"
+      ? entries
+      : actorFilter === "ai"
+        ? entries.filter((e) => e.actor === "ai" || (e.kind === "step" && e.ai.length > 0))
+        : entries.filter((entry) => entry.actor === actorFilter);
 
   return (
     <div className="stack">
@@ -271,7 +552,7 @@ export function FlowTimeline({
           {(
             [
               ["all", `All (${counts.all})`],
-              ["ai", `AI (${counts.ai})`],
+              ["ai", `With AI (${counts.ai})`],
               ["code", `Rule Engine (${counts.code})`],
               ["bank", `Bank API (${counts.bank})`],
               ["customer", `Customer (${counts.customer})`],
@@ -290,7 +571,7 @@ export function FlowTimeline({
         </div>
         <div className="segmented" role="group" aria-label="Timeline order">
           <button type="button" className="pill" aria-pressed={!newestFirst} onClick={() => setNewestFirst(false)}>
-            Flow order (1 → N)
+            Step 1 → End
           </button>
           <button type="button" className="pill" aria-pressed={newestFirst} onClick={() => setNewestFirst(true)}>
             Newest first
@@ -299,7 +580,7 @@ export function FlowTimeline({
       </div>
 
       {visible.length === 0 ? (
-        <p className="soft">No entries match this actor filter.</p>
+        <p className="soft">No steps match this filter.</p>
       ) : (
         <ol className="flow-list">
           {visible.map((entry, idx) => {
@@ -316,7 +597,7 @@ export function FlowTimeline({
                     <div className="line">
                       <span className="actor-badge ai">{meta.who}</span>
                       <span className="role-tag">{meta.role}</span>
-                      {call.error ? <Chip tone="urgent">Fallback triggered</Chip> : <Chip tone="good">Completed</Chip>}
+                      {call.error ? <Chip tone="urgent">Fallback triggered</Chip> : null}
                       <time className="flow-time" dateTime={call.at}>
                         {clock(call.at)}
                       </time>
@@ -334,9 +615,8 @@ export function FlowTimeline({
               );
             }
 
-            const { step } = entry;
-            const bankName = step.bank ? names[step.bank] ?? step.bank : null;
-            const meta = actorOfStep(step.kind, bankName);
+            const { step, ai } = entry;
+            const meta = actorOfStep(step.kind, ai);
             return (
               <li key={entry.id} className="flow-item">
                 <div className={`flow-node ${meta.actor}`} aria-hidden="true">
@@ -353,7 +633,27 @@ export function FlowTimeline({
                   {renderStepBody ? (
                     renderStepBody(step, idx)
                   ) : (
-                    <DefaultStepBody step={step} showCaseMeta={showCaseMeta} />
+                    <DefaultStepBody
+                      step={step}
+                      documents={documents}
+                      runKey={runKey}
+                      showCaseMeta={showCaseMeta}
+                      onOpenDoc={onOpenDoc}
+                    />
+                  )}
+                  {ai.length > 0 && (
+                    <div className="ai-attached">
+                      {ai.map((call) => {
+                        const info = AI_TASKS[call.task];
+                        return (
+                          <span key={call.call_key} className="ai-inline-pill">
+                            <strong>{call.model}</strong>
+                            <span>{info ? info.role : call.task}</span>
+                            <span>{`${call.took_ms} ms · ${dollars(call.cost_usd)}`}</span>
+                          </span>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
               </li>
@@ -365,7 +665,19 @@ export function FlowTimeline({
   );
 }
 
-function DefaultStepBody({ step, showCaseMeta }: { step: FlowStepLike; showCaseMeta: boolean }) {
+function DefaultStepBody({
+  step,
+  documents,
+  runKey,
+  showCaseMeta,
+  onOpenDoc,
+}: {
+  step: FlowStepLike;
+  documents: BankDocument[];
+  runKey?: number | null;
+  showCaseMeta: boolean;
+  onOpenDoc?: (documentId: string) => void;
+}) {
   const names = useBankNames();
   const verdict = VERDICTS.find(([start]) => step.result?.startsWith(start));
   const details = verdict
@@ -385,12 +697,18 @@ function DefaultStepBody({ step, showCaseMeta }: { step: FlowStepLike; showCaseM
       {step.reason && <p className="soft">{capital(plain(step.reason, names))}.</p>}
       {step.documents && step.documents.length > 0 && (
         <div className="line">
-          <small>Bank rule</small>
-          {[...new Set(step.documents)].map((doc) => (
-            <span key={doc} className="reference">
-              {doc}
-            </span>
-          ))}
+          <small>Supporting rule</small>
+          {[...new Set(step.documents)].map((docId) =>
+            onOpenDoc && findDocument(documents, docId, runKey) ? (
+              <button key={docId} type="button" className="rule-chip-btn" onClick={() => onOpenDoc(docId)}>
+                {`${docId} · Read`}
+              </button>
+            ) : (
+              <span key={docId} className="reference" title="Partner bank rule">
+                {docId}
+              </span>
+            ),
+          )}
         </div>
       )}
       {step.evidence && step.evidence.length > 0 && (
@@ -398,7 +716,7 @@ function DefaultStepBody({ step, showCaseMeta }: { step: FlowStepLike; showCaseM
           <small>Evidence</small>
           {[...new Set(step.evidence)].map((ev) => (
             <span key={ev} className="reference">
-              {ev}
+              {labelEvidence(plain(ev, names))}
             </span>
           ))}
         </div>
@@ -415,7 +733,7 @@ function DefaultStepBody({ step, showCaseMeta }: { step: FlowStepLike; showCaseM
   );
 }
 
-/** Narrow helper for CasePage to pass a typed Step into StepRow. */
+/** Narrow helper for CasePage to pass a typed Step into StepBody. */
 export function asCaseStep(step: FlowStepLike): Step {
   return step as Step;
 }

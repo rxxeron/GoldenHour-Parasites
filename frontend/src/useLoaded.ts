@@ -12,6 +12,9 @@ export interface Loaded<T> {
 /** How often pages that show live work load it again. */
 export const LIVE = 5_000;
 
+/** Slower cadence for secondary summary tables (costs, officers). */
+export const SLOW = 15_000;
+
 /** Data from the backend, with what went wrong and a way to load it again. `every` loads it again by itself. */
 export function useLoaded<T>(path: string, every?: number): Loaded<T> {
   const [data, setData] = useState<T>();

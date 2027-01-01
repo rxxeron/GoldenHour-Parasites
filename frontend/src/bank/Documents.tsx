@@ -7,8 +7,8 @@ import { day, useBankNames } from "../words";
 
 const keyOf = (document: BankDocument) => `${document.document_id} ${document.run_id ?? ""}`;
 
-export function Documents() {
-  const documents = useLoaded<BankDocument[]>("/documents");
+export function Documents({ path = "/documents" }: { path?: string } = {}) {
+  const documents = useLoaded<BankDocument[]>(path);
   const [search, setSearch] = useState("");
   const [chosen, setChosen] = useState<string>();
 

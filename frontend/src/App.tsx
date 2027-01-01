@@ -16,7 +16,8 @@ import { usePage } from "./usePage";
 import { BankNames } from "./words";
 
 const BANK_PAGES = { cases: Cases, freezes: Freezes, linked: LinkedCases, corrections: Corrections, notices: Notices, documents: Documents };
-const ADMIN_PAGES = { activity: Activity, banks: Banks, costs: CostsPage };
+const AdminDocuments = () => <Documents path="/admin/documents" />;
+const ADMIN_PAGES = { activity: Activity, banks: Banks, costs: CostsPage, documents: AdminDocuments };
 
 export function App() {
   const { data: me, error, reload } = useLoaded<Me>("/me");

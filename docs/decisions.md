@@ -142,13 +142,13 @@ Neon's circular says that a temporary freeze lasts 30 minutes. In our test the c
 
 **Why:** Keeps the rule strictly aligned with the plan (never linking through `CASH` or honest merchants/accounts), avoids cross-run collisions when `R-1` repeats, and preserves bank-to-bank privacy.
 
-## Pages made to be read across a room
+## High-contrast operations dashboard with transparent AI attribution
 
-**Chosen:** White pages, near-black text and nothing under 18 pixels. One bar with the same four colours shows everywhere how much stolen money is frozen, frozen for now, not frozen or taken as cash. Every colour also has its name in words.
+**Chosen:** High-contrast light cards (`#FFFFFF` on `#F5F7FB`) with near-black ink (`#0B1526`), semantic gold/blue/green/red accents, and one consistent four-state money bar (`Frozen`, `Frozen for now`, `Still moving`, `Taken as cash`) with an always-visible legend and percentage recovery badge. Every view separates runs by internal `run_key` (never by reusable `run_id`), shows per-run multi-bank API connectivity and privacy-scoped cross-bank freeze corridors, and renders each case's Decision & AI Flow with explicit actor attribution (AI extraction/advice vs. deterministic Rule Engine code vs. Bank API execution) plus an inline reader for supporting bank rules.
 
-**Rejected:** A dark dashboard, which a projector washes out. A component library, because this design needs only a few plain parts.
+**Rejected:** A low-contrast dark dashboard, which washes out on a projector; heavy UI component libraries, which slow down builds; and interleaving raw AI telemetry cards on wall-clock timestamps separately from city-clock case steps, which confused officers following a case timeline.
 
-**Limit:** Live pages ask the server again every 5 seconds, so they can be that far behind.
+**Limit:** Live pages poll the server every 5 seconds (15 seconds for secondary cost/officer summaries), so displayed state can lag behind live events by a few seconds.
 
 ## One server instead of a cluster
 

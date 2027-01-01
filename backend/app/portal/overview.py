@@ -23,6 +23,7 @@ class BankMoney:
 
 @dataclass(frozen=True)
 class Refusal:
+    run_key: int
     run_id: str
     at: datetime
     summary: str
@@ -49,7 +50,7 @@ async def money_by_bank(db: asyncpg.Pool) -> list[BankMoney]:
 async def refusals(db: asyncpg.Pool) -> list[Refusal]:
     """The latest fifty. One is solved once the same case got the same kind of request accepted later."""
     rows = await db.fetch(
-        """select r.run_id, s.recorded_at as at, s.summary, s.result,
+        """select s.run_key, r.run_id, s.recorded_at as at, s.summary, s.result,
                   exists (select 1 from steps later where later.case_key = s.case_key and later.step_key > s.step_key
                           and later.kind = s.kind and later.result like 'ACCEPTED%') as solved
            from steps s join runs r using (run_key)

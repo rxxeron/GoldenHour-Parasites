@@ -93,7 +93,7 @@ def test_privacy_masks_linked_cases_and_clusters():
         shared_accounts=["BC-2207", "NB-4471"],
         can_open=True,
     )
-    cluster = LinkedCluster(run_id="R-1", account_id="NB-4471", bank="NEON", cases=[linked])
+    cluster = LinkedCluster(run_key=1, run_id="R-1", account_id="NB-4471", bank="NEON", cases=[linked])
 
     masked_cluster = privacy.cluster(cluster)
     assert masked_cluster.account_id == "an account at Neon Bank"

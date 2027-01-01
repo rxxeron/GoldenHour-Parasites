@@ -1,24 +1,51 @@
 import { useState } from "react";
-import type { ActivityAiCall, ActivityStep, AdminActivity, AdminCosts, AdminFailures, BankMoney, Officer, Refusal } from "../api";
+import type {
+  ActivityAiCall,
+  ActivityStep,
+  AdminActivity,
+  AdminCaseBrief,
+  AdminCosts,
+  AdminFailures,
+  BankDocument,
+  BankMoney,
+  Officer,
+  Refusal,
+  RunNetwork,
+} from "../api";
+import { BankNetwork } from "../BankNetwork";
 import { Chip } from "../Chip";
-import { CasePipelineRibbon, FlowTimeline, ResponsibilityStrip } from "../DecisionFlow";
+import {
+  CasePipelineRibbon,
+  CaseStoryBrief,
+  FlowTimeline,
+  ResponsibilityStrip,
+  SupportingDocsPanel,
+} from "../DecisionFlow";
+import { DocumentModal } from "../DocumentModal";
 import { ListNote } from "../ListNote";
 import { LiveBadge } from "../LiveBadge";
 import { addUp, MoneyBar, MoneyHeadline } from "../MoneyBar";
-import { LIVE, useLoaded } from "../useLoaded";
+import { LIVE, SLOW, useLoaded } from "../useLoaded";
 import { useRun } from "../useRun";
 import { capital, clock, count, dollars, outcome, percent, plain, sentence, taka, type Tone, useBankNames } from "../words";
 
 export function Activity() {
   const money = useLoaded<BankMoney[]>("/admin/money", LIVE);
-  const activity = useLoaded<AdminActivity>("/admin/activity", LIVE);
+  const [scopeAllRuns, setScopeAllRuns] = useState(false);
+  const [openDocId, setOpenDocId] = useState<string | null>(null);
+
+  const { rows, picker, selectedRunId, selectedRunKey } = useRun(money.data);
+  const activityPath =
+    !scopeAllRuns && selectedRunKey !== undefined ? `/admin/activity?run_key=${selectedRunKey}` : "/admin/activity";
+
+  const activity = useLoaded<AdminActivity>(activityPath, LIVE);
   const failures = useLoaded<AdminFailures>("/admin/failures", LIVE);
   const refusals = useLoaded<Refusal[]>("/admin/refusals", LIVE);
-  const costs = useLoaded<AdminCosts>("/admin/costs", LIVE);
-  const officers = useLoaded<Officer[]>("/admin/officers", LIVE);
-  const [scopeAllRuns, setScopeAllRuns] = useState(false);
+  const network = useLoaded<RunNetwork[]>("/admin/network", LIVE);
+  const costs = useLoaded<AdminCosts>("/admin/costs", SLOW);
+  const officers = useLoaded<Officer[]>("/admin/officers", SLOW);
+  const docs = useLoaded<BankDocument[]>("/admin/documents");
 
-  const { rows, picker, selectedRunId } = useRun(money.data);
   const most = Math.max(...rows.map((bank) => bank.stolen), 1);
   const totalMoney = addUp(rows);
   const totalCases = rows.reduce((sum, bank) => sum + bank.cases, 0);
@@ -33,10 +60,12 @@ export function Activity() {
   ].sort((a, b) => b.at.localeCompare(a.at));
 
   const scopedTroubles =
-    scopeAllRuns || !selectedRunId
+    scopeAllRuns || selectedRunKey === undefined
       ? allTroubles
-      : allTroubles.filter((trouble) => !trouble.run || trouble.run === selectedRunId);
+      : allTroubles.filter((trouble) => trouble.runKey === null || trouble.runKey === selectedRunKey);
   const unresolvedCount = scopedTroubles.filter((trouble) => trouble.status[1] === "urgent").length;
+
+  const liveError = (money.error ?? activity.error ?? failures.error ?? refusals.error ?? network.error)?.message;
 
   function refreshAll() {
     void Promise.all([
@@ -46,9 +75,17 @@ export function Activity() {
       refusals.reload(),
       costs.reload(),
       officers.reload(),
+      network.reload(),
     ]);
   }
 
+  // Run-scoped case AI spend when viewing a single run; global spend when viewing all runs.
+  const runCaseCosts =
+    !scopeAllRuns && selectedRunKey !== undefined && costs.data
+      ? costs.data.by_case.filter((item) => item.run_key === selectedRunKey)
+      : null;
+  const runCaseSpend = runCaseCosts ? runCaseCosts.reduce((sum, item) => sum + item.cost_usd, 0) : null;
+  const runCaseCalls = runCaseCosts ? runCaseCosts.reduce((sum, item) => sum + item.calls, 0) : null;
   const perCaseCost =
     costs.data && costs.data.by_case.length > 0
       ? (costs.data.total_cost_usd - costs.data.unassigned_cost_usd) / costs.data.by_case.length
@@ -80,7 +117,7 @@ export function Activity() {
             </div>
           )}
         </div>
-        <LiveBadge updatedAt={money.updatedAt ?? activity.updatedAt} onRefresh={refreshAll} />
+        <LiveBadge updatedAt={money.updatedAt ?? activity.updatedAt} error={liveError} onRefresh={refreshAll} />
       </div>
 
       <ListNote list={money} empty="No run has started yet." />
@@ -124,15 +161,28 @@ export function Activity() {
             </article>
 
             <article className="kpi-card">
-              <span className="kpi-label">AI spend</span>
-              <strong className="kpi-value">{costs.data ? dollars(costs.data.total_cost_usd) : "—"}</strong>
+              <span className="kpi-label">
+                {runCaseSpend !== null
+                  ? `AI spend (${selectedRunId || "selected run"} cases)`
+                  : "AI spend (all runs)"}
+              </span>
+              <strong className="kpi-value">
+                {costs.data ? dollars(runCaseSpend !== null ? runCaseSpend : costs.data.total_cost_usd) : "—"}
+              </strong>
               <span className="kpi-sub">
                 {costs.data ? (
-                  <>
-                    {perCaseCost !== null ? `${dollars(perCaseCost)}/case · ` : ""}
-                    {`${count(costs.data.total_calls, "call")} · `}
-                    <a href="#/costs">Details</a>
-                  </>
+                  runCaseSpend !== null && runCaseCalls !== null ? (
+                    <>
+                      {`${count(runCaseCalls, "call")} · ${dollars(costs.data.total_cost_usd)} all runs · `}
+                      <a href="#/costs">Details</a>
+                    </>
+                  ) : (
+                    <>
+                      {perCaseCost !== null ? `${dollars(perCaseCost)}/case · ` : ""}
+                      {`${count(costs.data.total_calls, "call")} · `}
+                      <a href="#/costs">Details</a>
+                    </>
+                  )
                 ) : (
                   "Loading cost summary…"
                 )}
@@ -183,11 +233,17 @@ export function Activity() {
         </>
       )}
 
+      <BankNetwork networks={network.data} selectedRunKey={selectedRunKey} />
+
       <DecisionFlowSection
         steps={activity.data?.recent_steps}
         aiCalls={activity.data?.recent_ai_calls}
+        cases={activity.data?.recent_cases}
+        documents={docs.data ?? []}
+        selectedRunKey={scopeAllRuns ? undefined : selectedRunKey}
         selectedRunId={scopeAllRuns ? undefined : selectedRunId}
         error={activity.error?.message}
+        onOpenDoc={setOpenDocId}
       />
 
       <Failures
@@ -195,6 +251,13 @@ export function Activity() {
         isLoaded={Boolean(failures.data && refusals.data)}
         error={(failures.error ?? refusals.error)?.message}
         scopeLabel={scopeAllRuns || !selectedRunId ? "any run" : `run ${selectedRunId}`}
+      />
+
+      <DocumentModal
+        documentId={openDocId}
+        runKey={scopeAllRuns ? undefined : selectedRunKey}
+        documents={docs.data ?? []}
+        onClose={() => setOpenDocId(null)}
       />
     </>
   );
@@ -205,6 +268,7 @@ interface CaseFlowGroup {
   caseKey: number | null;
   caseId: string;
   bank: string | null;
+  runKey: number | null;
   runId: string;
   steps: ActivityStep[];
   aiCalls: ActivityAiCall[];
@@ -215,29 +279,41 @@ interface CaseFlowGroup {
 function DecisionFlowSection({
   steps,
   aiCalls,
+  cases,
+  documents,
+  selectedRunKey,
   selectedRunId,
   error,
+  onOpenDoc,
 }: {
   steps?: ActivityStep[];
   aiCalls?: ActivityAiCall[];
+  cases?: AdminCaseBrief[];
+  documents: BankDocument[];
+  selectedRunKey?: number;
   selectedRunId?: string;
   error?: string;
+  onOpenDoc: (documentId: string) => void;
 }) {
   const names = useBankNames();
   const [view, setView] = useState<"cases" | "stream">("cases");
   const [chosenGroup, setChosenGroup] = useState<string>();
 
-  const scopedSteps = (steps ?? []).filter((step) => !selectedRunId || step.run_id === selectedRunId);
-  const scopedAi = (aiCalls ?? []).filter((call) => !selectedRunId || !call.run_id || call.run_id === selectedRunId);
+  const briefByCase = new Map((cases ?? []).map((item) => [item.case_key, item]));
+  const scopedSteps = (steps ?? []).filter((step) => selectedRunKey === undefined || step.run_key === selectedRunKey);
+  const scopedAi = (aiCalls ?? []).filter(
+    (call) => selectedRunKey === undefined || call.run_key === null || call.run_key === selectedRunKey,
+  );
 
   const byCase = new Map<string, CaseFlowGroup>();
   for (const step of scopedSteps) {
-    const key = step.case_key ? `case-${step.case_key}` : `general-${step.run_id}`;
+    const key = step.case_key ? `case-${step.case_key}` : `general-${step.run_key}`;
     const existing = byCase.get(key) ?? {
       key,
       caseKey: step.case_key,
       caseId: step.case_id ?? "General / No case",
       bank: step.bank,
+      runKey: step.run_key,
       runId: step.run_id,
       steps: [],
       aiCalls: [],
@@ -253,12 +329,13 @@ function DecisionFlowSection({
     byCase.set(key, existing);
   }
   for (const call of scopedAi) {
-    const key = call.case_key ? `case-${call.case_key}` : `general-${call.run_id ?? "shared"}`;
+    const key = call.case_key ? `case-${call.case_key}` : `general-${call.run_key ?? "shared"}`;
     const existing = byCase.get(key) ?? {
       key,
       caseKey: call.case_key,
       caseId: call.case_id ?? "General AI & Q&A",
       bank: call.bank,
+      runKey: call.run_key,
       runId: call.run_id ?? "Shared",
       steps: [],
       aiCalls: [],
@@ -333,26 +410,50 @@ function DecisionFlowSection({
             })}
           </div>
 
+          {activeGroup.caseKey !== null && briefByCase.get(activeGroup.caseKey) && (
+            <CaseStoryBrief brief={briefByCase.get(activeGroup.caseKey)!} />
+          )}
+
           {activeGroup.caseKey !== null && (
             <CasePipelineRibbon steps={activeGroup.steps} aiCalls={activeGroup.aiCalls} />
           )}
 
+          {activeGroup.caseKey !== null && (
+            <SupportingDocsPanel
+              steps={activeGroup.steps}
+              aiCalls={activeGroup.aiCalls}
+              files={briefByCase.get(activeGroup.caseKey)?.files}
+              freezeBases={briefByCase.get(activeGroup.caseKey)?.freezes.map((f) => f.basis)}
+              documents={documents}
+              runKey={activeGroup.runKey}
+              onOpenDoc={onOpenDoc}
+            />
+          )}
+
           <FlowTimeline
-            key={`${activeGroup.key}-${selectedRunId ?? "all"}`}
+            key={`${activeGroup.key}-${selectedRunKey ?? "all"}`}
             steps={activeGroup.steps}
             aiCalls={activeGroup.aiCalls}
+            documents={documents}
+            runKey={activeGroup.runKey}
+            mergeAiIntoSteps={activeGroup.caseKey !== null}
             defaultNewestFirst={false}
+            onOpenDoc={onOpenDoc}
           />
         </div>
       )}
 
       {view === "stream" && (scopedSteps.length > 0 || scopedAi.length > 0) && (
         <FlowTimeline
-          key={`stream-${selectedRunId ?? "all"}`}
+          key={`stream-${selectedRunKey ?? "all"}`}
           steps={scopedSteps}
           aiCalls={scopedAi}
+          documents={documents}
+          runKey={selectedRunKey}
+          mergeAiIntoSteps={false}
           showCaseMeta
           defaultNewestFirst={true}
+          onOpenDoc={onOpenDoc}
         />
       )}
     </section>
@@ -363,6 +464,7 @@ interface Trouble {
   at: string;
   title: string;
   detail: string;
+  runKey: number | null;
   run: string | null;
   status: [string, Tone];
 }
@@ -421,6 +523,7 @@ function fromEvent(event: AdminFailures["events"][number]): Trouble {
     at: event.at,
     title: `We had trouble with event ${event.n}`,
     detail: `${event.error}. Tried ${count(event.attempts, "time")}`,
+    runKey: event.run_key,
     run: event.run_id,
     status: event.handled ? ["Solved", "good"] : ["Trying again", "urgent"],
   };
@@ -431,6 +534,7 @@ function fromModel(call: AdminFailures["llm_errors"][number]): Trouble {
     at: call.called_at,
     title: `${call.model} gave no usable answer`,
     detail: `${sentence(call.task)}: ${call.error}`,
+    runKey: call.run_key,
     run: call.run_id,
     status: ["Answer not used", "plain"],
   };
@@ -441,6 +545,7 @@ function fromBank(refusal: Refusal): Trouble {
     at: refusal.at,
     title: `A bank refused: ${refusal.summary}`,
     detail: refusal.result.replace(/^REJECTED:?\s*/, ""),
+    runKey: refusal.run_key,
     run: refusal.run_id,
     status: refusal.solved ? ["Solved", "good"] : ["Refused", "urgent"],
   };
