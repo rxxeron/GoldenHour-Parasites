@@ -184,3 +184,70 @@ def test_plain_text_strips_nul_bytes_and_rejects_blank():
     assert form.body == "Line1"
     with pytest.raises(ValueError):
         NoticeForm(title="\x00   \u00a0", body="ok")
+
+
+async def test_two_tier_spray_blocks_fake_emails_without_locking_out_valid_judge(db, monkeypatch):
+    from app.portal import accounts
+    from app.portal.setup import prepare_portal
+
+    monkeypatch.setenv("ADMIN_EMAIL", "judge-admin@goldenhour.test")
+    monkeypatch.setenv("ADMIN_PASSWORD", "valid-judge-password-123")
+    await prepare_portal(db)
+    monkeypatch.setattr(app.state, "db", db, raising=False)
+    monkeypatch.setattr(floods, "MOST_TRIES", 3)
+    monkeypatch.setattr(floods, "MOST_GLOBAL_TRIES", 10)
+    monkeypatch.setattr(floods, "MOST_EMAIL_UNDER_SPRAY", 2)
+    monkeypatch.setattr(floods, "_spray_ip", floods.TryLimit(most=3, window=30))
+    monkeypatch.setattr(floods, "_spray_global", floods.TryLimit(most=10, window=30))
+    monkeypatch.setattr(floods, "_email_limit", floods.TryLimit(most=10, window=60))
+
+    shared_ip = {"X-Forwarded-For": "203.0.113.42"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://backend.test") as client:
+        # 1. Valid logins from the shared IP are refunded and never trigger spray mode.
+        for _ in range(5):
+            ok = await client.post(
+                "/api/sign-in",
+                headers=shared_ip,
+                json={"email": "judge-admin@goldenhour.test", "password": "valid-judge-password-123"},
+            )
+            assert ok.status_code == 204
+
+        # 2. Password spraying distinct fake emails trips IP spray mode after 3 tries -> 429.
+        for i in range(3):
+            r = await client.post(
+                "/api/sign-in",
+                headers=shared_ip,
+                json={"email": f"spray{i}@bcb.test", "password": "wrongpassword123"},
+            )
+            assert r.status_code == 401
+        blocked = await client.post(
+            "/api/sign-in",
+            headers=shared_ip,
+            json={"email": "spray99@bcb.test", "password": "wrongpassword123"},
+        )
+        assert blocked.status_code == 429
+
+        # 3. Judge B on the EXACT same shared IP still signs in cleanly with valid credentials!
+        judge_b = await client.post(
+            "/api/sign-in",
+            headers=shared_ip,
+            json={"email": "judge-admin@goldenhour.test", "password": "valid-judge-password-123"},
+        )
+        assert judge_b.status_code == 204
+
+        # 4. Guessing wrong passwords on a real account during spray caps at MOST_EMAIL_UNDER_SPRAY (2).
+        for _ in range(2):
+            bad = await client.post(
+                "/api/sign-in",
+                headers=shared_ip,
+                json={"email": "judge-admin@goldenhour.test", "password": "wrongpassword123"},
+            )
+            assert bad.status_code == 401
+        locked = await client.post(
+            "/api/sign-in",
+            headers=shared_ip,
+            json={"email": "judge-admin@goldenhour.test", "password": "wrongpassword123"},
+        )
+        assert locked.status_code == 429
+
+    assert accounts.UNKNOWN_USER is not None

@@ -13,6 +13,7 @@ from app.portal.passwords import hash_password, is_right_password
 logger = logging.getLogger(__name__)
 
 SESSION_LENGTH = timedelta(hours=12)
+UNKNOWN_USER = object()
 
 
 @dataclass(frozen=True)
@@ -84,10 +85,14 @@ async def approve_officer(db: asyncpg.Pool, user_key: int) -> bool:
     return bool(approved)
 
 
-async def open_session(db: asyncpg.Pool, email: str, password: str) -> str | None:
-    """Returns the token for the cookie, or None when the email or password is wrong."""
+async def open_session(
+    db: asyncpg.Pool, email: str, password: str, *, allow_unknown: bool = True
+) -> str | None | object:
+    """Returns the token for the cookie, None on wrong credentials, or UNKNOWN_USER when skipped under spray."""
     user = await db.fetchrow("select user_key, password_hash from portal_users where email = $1", email)
     if user is None:
+        if not allow_unknown:
+            return UNKNOWN_USER
         await hash_password(password)  # Take as long as for a known email, so the time tells nothing
         return None
     if not await is_right_password(password, user["password_hash"]):
