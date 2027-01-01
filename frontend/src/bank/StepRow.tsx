@@ -27,8 +27,8 @@ function otherVerdicts(step: Step): ShouldBe[] {
   return (["HONEST", "CRIMINAL"] as const).filter((verdict) => !step.result?.startsWith(verdict));
 }
 
-/** One thing we did, with its time, result, reason, documents, evidence and doubt. */
-export function StepRow({ caseKey, step, onCorrected }: StepRowProps) {
+/** Step body inside a FlowTimeline node, with officer correction controls and learned lessons. */
+export function StepBody({ caseKey, step, onCorrected }: StepRowProps) {
   const names = useBankNames();
   const [isCorrecting, setIsCorrecting] = useState(false);
   const verdict = VERDICTS.find(([start]) => step.result?.startsWith(start));
@@ -36,50 +36,66 @@ export function StepRow({ caseKey, step, onCorrected }: StepRowProps) {
     ? step.result
         ?.slice(verdict[0].length)
         .replace(/^[:\s]+/, "")
-        .replace(/^\(score (-?\d+)\)$/, "Score $1. We freeze from 3.")
+        .replace(/^\(score (-?\d+)\)$/, "Score $1. Code freezes from score 3.")
     : step.result;
 
   return (
-    <li className="step">
-      <time dateTime={step.at}>{clock(step.at)}</time>
-      <div className="stack tight">
-        <div className="line">
-          <h3>{plain(step.summary, names)}</h3>
-          {verdict && <Chip tone={verdict[2]}>{verdict[1]}</Chip>}
-        </div>
-        {details && <p>{capital(plain(details, names))}</p>}
-        {step.reason && <p>{capital(plain(step.reason, names))}.</p>}
-        <References name="Bank rule" items={step.documents} />
-        <References name="Evidence" items={step.evidence} />
-        {step.unsure && <p className="doubt">Unsure: {plain(step.unsure, names)}</p>}
-        {step.learned_from && (
-          <div className="panel blue">
-            <strong>
-              We used your bank's correction from{" "}
-              <a href={`#/cases/${step.learned_from.case_key}`}>
-                {step.learned_from.case_id} in run {step.learned_from.run_id}
-              </a>
-            </strong>
-            <p>{step.learned_from.why}</p>
-          </div>
-        )}
-        {step.corrections.map((correction) => (
-          <div key={correction.correction_key} className="panel blue">
-            <strong>{correction.written_by} marked this as wrong</strong>
-            <p>{correction.why}</p>
-            {correction.should_be && <p>The owner is {OWNERS[correction.should_be]}.</p>}
-          </div>
-        ))}
-        {isCorrecting ? (
-          <CorrectionForm caseKey={caseKey} step={step} onSaved={onCorrected} onClose={() => setIsCorrecting(false)} />
-        ) : (
-          CAN_BE_WRONG.has(step.kind) && (
-            <div>
-              <button onClick={() => setIsCorrecting(true)}>This was wrong</button>
-            </div>
-          )
-        )}
+    <div className="stack tight">
+      <div className="line">
+        <h3 className="grow">{plain(step.summary, names)}</h3>
+        {verdict && <Chip tone={verdict[2]}>{verdict[1]}</Chip>}
       </div>
+      {details && <p>{capital(plain(details, names))}</p>}
+      {step.reason && <p className="soft">{capital(plain(step.reason, names))}.</p>}
+      <References name="Bank rule" items={step.documents} />
+      <References name="Evidence" items={step.evidence} />
+      {step.unsure && <p className="doubt">Unsure: {plain(step.unsure, names)}</p>}
+      {step.learned_from && (
+        <div className="panel blue">
+          <div className="line">
+            <span className="actor-badge officer">Bank Officer (Human)</span>
+            <span className="role-tag">Prior lesson applied</span>
+          </div>
+          <strong>
+            We used your bank's correction from{" "}
+            <a href={`#/cases/${step.learned_from.case_key}`}>
+              {step.learned_from.case_id} in run {step.learned_from.run_id}
+            </a>
+          </strong>
+          <p>{step.learned_from.why}</p>
+        </div>
+      )}
+      {step.corrections.map((correction) => (
+        <div key={correction.correction_key} className="panel blue">
+          <div className="line">
+            <span className="actor-badge officer">{`Officer · ${correction.written_by}`}</span>
+            <span className="role-tag">Human override</span>
+          </div>
+          <p>{correction.why}</p>
+          {correction.should_be && <p>The owner is {OWNERS[correction.should_be]}.</p>}
+        </div>
+      ))}
+      {isCorrecting ? (
+        <CorrectionForm caseKey={caseKey} step={step} onSaved={onCorrected} onClose={() => setIsCorrecting(false)} />
+      ) : (
+        CAN_BE_WRONG.has(step.kind) && (
+          <div>
+            <button className="compact" onClick={() => setIsCorrecting(true)}>
+              This was wrong
+            </button>
+          </div>
+        )
+      )}
+    </div>
+  );
+}
+
+/** One thing we did, with its time, result, reason, documents, evidence and doubt. */
+export function StepRow(props: StepRowProps) {
+  return (
+    <li className="step">
+      <time dateTime={props.step.at}>{clock(props.step.at)}</time>
+      <StepBody {...props} />
     </li>
   );
 }

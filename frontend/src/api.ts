@@ -122,9 +122,20 @@ export interface LinkedCluster {
   cases: LinkedCase[];
 }
 
+export interface AiCall {
+  call_key: number;
+  at: string;
+  task: string;
+  model: string;
+  took_ms: number;
+  cost_usd: number;
+  error: string | null;
+}
+
 export interface Step {
   step_key: number;
   at: string;
+  recorded_at: string;
   kind: string;
   summary: string;
   result: string | null;
@@ -172,6 +183,7 @@ export interface CaseDetail {
   report_to_bank: string | null;
   freezes: Freeze[];
   steps: Step[];
+  ai_calls: AiCall[];
   customer_name: string | null;
   customer_wrote: string | null;
   money: Money | null;
@@ -199,16 +211,40 @@ export interface Refusal {
   solved: boolean;
 }
 
+export interface ActivityStep {
+  step_key: number;
+  run_id: string;
+  case_key: number | null;
+  case_id: string | null;
+  bank: string | null;
+  at: string;
+  recorded_at: string;
+  kind: string;
+  summary: string;
+  result: string | null;
+  reason: string | null;
+  documents: string[];
+  evidence: string[];
+  unsure: string | null;
+}
+
+export interface ActivityAiCall {
+  call_key: number;
+  run_id: string | null;
+  case_key: number | null;
+  case_id: string | null;
+  bank: string | null;
+  at: string;
+  task: string;
+  model: string;
+  took_ms: number;
+  cost_usd: number;
+  error: string | null;
+}
+
 export interface AdminActivity {
-  recent_steps: {
-    step_key: number;
-    run_id: string;
-    case_id: string | null;
-    bank: string | null;
-    at: string;
-    summary: string;
-    result: string | null;
-  }[];
+  recent_steps: ActivityStep[];
+  recent_ai_calls: ActivityAiCall[];
 }
 
 export interface AdminFailures {

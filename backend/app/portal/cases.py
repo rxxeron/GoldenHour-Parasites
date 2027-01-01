@@ -74,9 +74,21 @@ class Lesson:
 
 
 @dataclass(frozen=True)
+class AiCall:
+    call_key: int
+    at: datetime
+    task: str
+    model: str
+    took_ms: int
+    cost_usd: float
+    error: str | None
+
+
+@dataclass(frozen=True)
 class Step:
     step_key: int
     at: datetime
+    recorded_at: datetime
     kind: str
     summary: str
     result: str | None
@@ -108,6 +120,7 @@ class CaseDetail:
     report_to_bank: str | None
     freezes: list[Freeze]
     steps: list[Step]
+    ai_calls: list[AiCall]
     customer_name: str | None
     customer_wrote: str | None
     money: Money | None
@@ -204,11 +217,18 @@ async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | N
         bank,
     )
     step_rows = await db.fetch(
-        """select step_key, at, kind, summary, result, reason, documents, evidence, unsure, correction_key,
+        """select step_key, at, recorded_at, kind, summary, result, reason, documents, evidence, unsure, correction_key,
                   pattern <> '{}' as can_teach
            from steps
            where case_key = $1
            order by at, step_key""",
+        case_key,
+    )
+    ai_rows = await db.fetch(
+        """select call_key, called_at as at, task, model, took_ms, cost_usd::double precision as cost_usd, error
+           from llm_calls
+           where case_key = $1
+           order by called_at, call_key""",
         case_key,
     )
 
@@ -255,6 +275,7 @@ async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | N
             )
             for step in step_rows
         ],
+        ai_calls=[AiCall(**row) for row in ai_rows],
         customer_name=caller["customer_name"] if caller and is_home else None,
         customer_wrote=caller["body"] if caller and is_home else None,
         money=_money(money) if money and is_home else None,
