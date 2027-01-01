@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 from app.portal.api import router
 from app.portal.setup import prepare_portal
+from app.rules.documents import SCHEMA as DOCUMENTS_SCHEMA
 
 ADMIN = {"email": "admin@goldenhour.test", "password": secrets.token_urlsafe()}
 OFFICER = {"email": "officer@bcb.test", "password": secrets.token_urlsafe()}
@@ -19,8 +20,9 @@ OPEN_TO_ALL = {"/api/banks", "/api/sign-up", "/api/sign-in", "/api/sign-out"}
 async def app(db, monkeypatch) -> FastAPI:
     monkeypatch.setenv("ADMIN_EMAIL", ADMIN["email"])
     monkeypatch.setenv("ADMIN_PASSWORD", ADMIN["password"])
+    await db.execute(DOCUMENTS_SCHEMA)
     await prepare_portal(db)
-    await db.execute("truncate portal_users restart identity cascade")
+    await db.execute("truncate portal_users, documents restart identity cascade")
     await db.execute("update portal_banks set suspended_at = null")
     await prepare_portal(db)  # Every start runs this again, so it must be safe to repeat
     app = FastAPI()
@@ -123,8 +125,59 @@ async def test_an_officer_reaches_no_admin_route(app):
 
 async def test_an_admin_is_not_an_officer(app):
     admin = await sign_in(app, ADMIN)
-    for path in ("/api/notices", "/api/cases", "/api/freezes"):
+    for path in ("/api/notices", "/api/documents", "/api/cases", "/api/freezes"):
         assert (await admin.get(path)).status_code == 403, path
+
+
+async def test_officers_can_add_replace_and_remove_only_their_own_notices(app, db):
+    bcb = await approved_officer(app, bank="BCB", email="officer@bcb.test")
+    neon = await approved_officer(app, bank="NEON", email="officer@neon.test")
+
+    # Blank title or body is refused.
+    assert (await bcb.post("/api/notices", json={"title": "   ", "body": "Hours"})).status_code == 422
+
+    # Add a notice for BCB.
+    created = await bcb.post("/api/notices", json={"title": "Branch hours", "body": "Open 9 to 5"})
+    assert created.status_code == 201
+    first = created.json()
+    assert first["title"] == "Branch hours"
+
+    # NEON can't replace or remove BCB's notice.
+    assert (
+        await neon.put(f"/api/notices/{first['notice_key']}", json={"title": "Hijack", "body": "No"})
+    ).status_code == 404
+    assert (await neon.delete(f"/api/notices/{first['notice_key']}")).status_code == 404
+
+    # Replacing keeps the old row with removed_at set and returns a new row.
+    replaced = await bcb.put(f"/api/notices/{first['notice_key']}", json={"title": "Branch hours", "body": "Open 10-4"})
+    assert replaced.status_code == 200
+    second = replaced.json()
+    assert second["notice_key"] != first["notice_key"]
+    assert [n["body"] for n in (await bcb.get("/api/notices")).json()] == ["Open 10-4"]
+
+    # Can't replace an already-replaced notice.
+    assert (
+        await bcb.put(f"/api/notices/{first['notice_key']}", json={"title": "Again", "body": "No"})
+    ).status_code == 404
+
+    # Remove marks the current notice removed without deleting history.
+    assert (await bcb.delete(f"/api/notices/{second['notice_key']}")).status_code == 204
+    assert (await bcb.get("/api/notices")).json() == []
+    assert await db.fetchval("select count(*) from notices where bank = 'BCB' and removed_at is not null") == 2
+
+
+async def test_bank_documents_are_read_only_and_exclude_other_banks(app, db):
+    bcb = await approved_officer(app, bank="BCB", email="officer@bcb.test")
+    await db.execute(
+        """insert into documents (run_key, document_id, issuer, title, issued, effective, replaces, body)
+           values
+               (null, 'BC-M04', 'BCB',  'BCB Freeze Manual', '2026-02-01', '2026-03-01', 'BC-M03', 'BCB rules'),
+               (null, 'CN-01',  'CITY', 'City Authority',    '2026-01-01', '2026-01-01', null,     'City rules'),
+               (null, 'NB-M03', 'NEON', 'Neon Manual',       '2026-01-15', '2026-02-01', null,     'Neon rules')"""
+    )
+    docs = (await bcb.get("/api/documents")).json()
+    assert [doc["document_id"] for doc in docs] == ["BC-M04", "CN-01"]
+    assert (await bcb.post("/api/documents", json={"title": "Fake"})).status_code == 405
 
 
 async def test_cases_are_ordered_with_open_urgent_and_unsure_first(app, db):
