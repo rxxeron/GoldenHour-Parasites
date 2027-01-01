@@ -173,7 +173,7 @@ export interface CaseDetail {
   llm_calls: number;
 }
 
-export interface BankActivity extends Money {
+export interface BankMoney extends Money {
   run_key: number;
   run_id: string;
   bank: string;
@@ -182,21 +182,45 @@ export interface BankActivity extends Money {
   open_cases: number;
 }
 
-export interface Failure {
-  run_key: number | null;
-  run_id: string | null;
+/** A request of ours that a bank refused. */
+export interface Refusal {
+  run_id: string;
   at: string;
-  kind: "EVENT" | "REFUSED" | "LLM";
-  what: string;
-  detail: string;
+  summary: string;
+  result: string;
   solved: boolean;
 }
 
-export interface Costs {
-  total_usd: number;
-  case_count: number;
-  tasks: { task: string; calls: number; usd: number }[];
-  cases: { case_key: number; run_id: string; case_id: string; bank: string; calls: number; usd: number }[];
+export interface AdminActivity {
+  recent_steps: {
+    step_key: number;
+    run_id: string;
+    case_id: string | null;
+    bank: string | null;
+    at: string;
+    summary: string;
+    result: string | null;
+  }[];
+}
+
+export interface AdminFailures {
+  events: { run_id: string; n: number; kind: string; at: string; attempts: number; handled: boolean; error: string }[];
+  llm_errors: {
+    call_key: number;
+    run_id: string | null;
+    task: string;
+    model: string;
+    error: string;
+    called_at: string;
+  }[];
+}
+
+export interface AdminCosts {
+  total_cost_usd: number;
+  total_calls: number;
+  unassigned_cost_usd: number;
+  by_model: { model: string; calls: number; cost_usd: number }[];
+  by_case: { case_key: number; run_id: string; case_id: string; bank: string; calls: number; cost_usd: number }[];
 }
 
 /** The message is always a sentence that we can show. `status` is 0 when there was no answer at all. */

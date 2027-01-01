@@ -2,17 +2,15 @@
 
 import re
 import secrets
-from pathlib import Path
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
+from app.llm.client import SCHEMA as LLM_SCHEMA
 from app.portal.api import router
 from app.portal.setup import prepare_portal
 from app.rules.documents import SCHEMA as DOCUMENTS_SCHEMA
-
-LLM_SCHEMA = (Path(__file__).parents[1] / "app/llm/schema.sql").read_text(encoding="utf-8")
 
 ADMIN = {"email": "admin@goldenhour.test", "password": secrets.token_urlsafe()}
 OFFICER = {"email": "officer@bcb.test", "password": secrets.token_urlsafe()}
@@ -26,7 +24,7 @@ async def app(db, monkeypatch) -> FastAPI:
     await db.execute(DOCUMENTS_SCHEMA)
     await db.execute(LLM_SCHEMA)
     await prepare_portal(db)
-    await db.execute("truncate portal_users, documents restart identity cascade")
+    await db.execute("truncate portal_users, documents, llm_calls restart identity cascade")
     await db.execute("update portal_banks set suspended_at = null")
     await prepare_portal(db)  # Every start runs this again, so it must be safe to repeat
     app = FastAPI()
@@ -509,22 +507,87 @@ async def test_the_money_map_shows_every_stop_and_what_was_frozen(app, db):
     assert [(f["source"], f["target"]) for f in case["trail"]["flows"]] == [(0, 1), (1, 2), (1, 3), (3, 4)]
 
 
-async def test_the_admin_sees_activity_failures_and_costs(app, db):
-    case_key = await theft_across_three_banks(db)
-    await db.execute(
-        """insert into llm_calls (run_key, case_key, task, model, input_tokens, cached_tokens, output_tokens, cost_usd,
-                                  took_ms)
-           select run_key, case_key, 'READ_MESSAGE', 'm', 1, 0, 1, 0.002, 5 from cases where case_key = $1""",
-        case_key,
-    )
+async def test_the_admin_sees_the_money_of_each_run_and_refused_requests(app, db):
+    await theft_across_three_banks(db)
     admin = await sign_in(app, ADMIN)
-    activity = {row["bank"]: row for row in (await admin.get("/api/admin/activity")).json()}
-    assert len(activity) == 5
-    assert (activity["BCB"]["stolen"], activity["BCB"]["frozen"], activity["BCB"]["open_cases"]) == (85000, 20000, 1)
-    [failure] = (await admin.get("/api/admin/failures")).json()
-    assert (failure["kind"], failure["detail"], failure["solved"]) == ("REFUSED", "REJECTED: EVIDENCE_MISSING", True)
+    money = {row["bank"]: row for row in (await admin.get("/api/admin/money")).json()}
+    assert len(money) == 5
+    assert (money["BCB"]["stolen"], money["BCB"]["frozen"], money["BCB"]["open_cases"]) == (85000, 20000, 1)
+    [refusal] = (await admin.get("/api/admin/refusals")).json()
+    assert (refusal["result"], refusal["solved"]) == ("REJECTED: EVIDENCE_MISSING", True)
+
+
+async def test_admin_sees_cross_bank_activity_failures_and_llm_costs(app, db):
+    admin = await sign_in(app, ADMIN)
+    run_key = await db.fetchval("insert into runs (city_url, run_id) values ('http://city', 'R-9') returning run_key")
+    c_bcb = await db.fetchval(
+        """insert into cases (run_key, case_id, bank, customer_id, kind, urgent, outcome, opened_at)
+           values ($1, 'C-BCB', 'BCB', 'U1', 'THEFT', true, null, '2027-01-01T10:00:00Z') returning case_key""",
+        run_key,
+    )
+    c_neon = await db.fetchval(
+        """insert into cases (run_key, case_id, bank, customer_id, kind, outcome, opened_at, closed_at)
+           values ($1, 'C-NEON', 'NEON', 'U2', 'THEFT', 'RECOVERED',
+                   '2027-01-01T09:00:00Z', '2027-01-01T09:30:00Z') returning case_key""",
+        run_key,
+    )
+    await db.execute(
+        """insert into freezes (run_key, freeze_id, case_key, bank, account_id, amount, kind, status, basis,
+                                since, renewed_at)
+           values ($1, 'F-1', $2, 'NEON', 'ACC-9', 40000, 'PERMANENT', 'ACTIVE', 'NB-M03',
+                   '2027-01-01T10:05:00Z', '2027-01-01T10:05:00Z')""",
+        run_key,
+        c_bcb,
+    )
+    await db.execute(
+        """insert into steps (run_key, case_key, at, kind, summary, result)
+           values ($1, $2, '2027-01-01T10:05:00Z', 'FREEZE', 'Froze 40,000 Tk', 'ACCEPTED')""",
+        run_key,
+        c_bcb,
+    )
+    await db.execute(
+        """insert into events (run_key, n, kind, at, payload, attempts, error)
+           values ($1, 7, 'MESSAGE', '2027-01-01T10:06:00Z', '{}'::jsonb, 2, 'Timeout calling city')""",
+        run_key,
+    )
+    await db.execute(
+        """insert into llm_calls (run_key, case_key, task, model, input_tokens, cached_tokens, output_tokens,
+                                  cost_usd, took_ms, error)
+           values
+               ($1, $2,   'READ_MESSAGE', 'gemini-4-neon', 1000, 200, 300, 0.007500, 420, null),
+               ($1, $2,   'DECISION',     'gemini-4-neon', 500,  0,   100, 0.003000, 250, 'TIMEOUT'),
+               ($1, $3,   'READ_MESSAGE', 'gemini-helium', 800,  0,   200, 0.002700, 310, null),
+               ($1, null, 'READ_PDF',     'gemini-helium', 400,  0,   100, 0.001350, 500, null)""",
+        run_key,
+        c_bcb,
+        c_neon,
+    )
+
+    activity = (await admin.get("/api/admin/activity")).json()
+    by_bank = {b["bank"]: b for b in activity["banks"]}
+    assert by_bank["BCB"]["open_cases"] == 1
+    assert by_bank["BCB"]["urgent_cases"] == 1
+    assert by_bank["NEON"]["closed_cases"] == 1
+    assert by_bank["NEON"]["active_freezes"] == 1
+    assert by_bank["NEON"]["active_frozen_amount"] == 40000
+    assert activity["recent_steps"][0]["summary"] == "Froze 40,000 Tk"
+
+    failures = (await admin.get("/api/admin/failures")).json()
+    assert len(failures["events"]) == 1
+    assert failures["events"][0]["error"] == "Timeout calling city"
+    assert len(failures["llm_errors"]) == 1
+    assert failures["llm_errors"][0]["error"] == "TIMEOUT"
+
     costs = (await admin.get("/api/admin/costs")).json()
-    assert costs["total_usd"] == costs["cases"][0]["usd"] == 0.002
+    assert costs["total_calls"] == 4
+    assert costs["unassigned_calls"] == 1
+    assert costs["total_cost_usd"] == pytest.approx(0.01455)
+    assert costs["unassigned_cost_usd"] == pytest.approx(0.00135)
+    assert [(c["case_id"], round(c["cost_usd"], 6)) for c in costs["by_case"]] == [
+        ("C-BCB", 0.0105),
+        ("C-NEON", 0.0027),
+    ]
+    assert [m["model"] for m in costs["by_model"]] == ["gemini-4-neon", "gemini-helium"]
 
 
 async def test_nobody_can_sign_up_as_an_admin_or_as_approved(app, db):
