@@ -50,6 +50,8 @@ Only the bank tokens in `BANK_JOINED`, which are new for every run. The key stay
 
 - The shared tables are in `backend/app/db/schema.sql`. `steps` holds what an officer reads in a case, and `events.error` shows what failed.
 - The event API must answer within 5 seconds, and a redirect doesn't count as an answer.
+- The bank documents are in the `documents` table (`backend/app/rules/schema.sql`), saved at the first start. `run_key` is empty for the library, and set for a document that came with a rule change in that run. Show a bank only its own documents and those from `CITY`: FC-02 comes from a made-up council.
+- Each LLM call and its cost is in `llm_calls` (`backend/app/llm/schema.sql`). `case_key` is empty for work that belongs to no case.
 
 ## For Naseeh
 

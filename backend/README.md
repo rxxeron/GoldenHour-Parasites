@@ -54,6 +54,8 @@ Tests: `uv run pytest`. They use their own database on the same server.
 | `app/engine/worker.py` | Handles saved events, and tries failed ones again |
 | `app/engine/city.py` | Requests to the city |
 | `app/cases` | What we do with a message |
+| `app/rules` | The bank rules, changes to them during a run, and the documents behind them |
+| `app/llm` | Every LLM call with its cost, and reading messages and PDFs |
 | `app/records.py` | Saves what we did and why |
 | `app/db/schema.sql` | The shared tables |
 | `app/portal/api.py` | The routes that the front end calls |

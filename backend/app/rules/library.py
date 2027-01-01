@@ -50,7 +50,8 @@ FREEZE_RULES = (
         bank="OHB",
         in_force_from=date(2025, 11, 1),
         evidence={TRACE, CHECK},
-        night_desk_opens=time(23, 30),  # OH-C07, which keeps OH-M05 as the basis
+        amended_by="OH-C07",  # The night desk
+        night_desk_opens=time(23, 30),
         night_desk_closes=time(6, 0),
     ),
     FreezeRule(

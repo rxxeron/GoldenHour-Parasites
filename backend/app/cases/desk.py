@@ -14,7 +14,6 @@ from app.engine import store
 from app.engine.store import Event, RunningRun
 from app.llm.costs import CaseRef, add_message_cost_to_case
 from app.llm.messages import MessageFacts
-from app.llm.pdfs import pdf_text
 from app.records import add_step
 
 logger = logging.getLogger(__name__)
@@ -66,10 +65,6 @@ class Desk:
     async def on_rule_change(self, event: Event) -> None:
         """Read the new rule, then confirm every freeze that the change put under review."""
         run = await self._running(event.run_key)
-        document = event.payload["document"]
-        if document["body"] is None:
-            pdf = await self._tools.city.download(run.run_id, document["attachment"]["url"])
-            document["body"] = await pdf_text(self._tools.llm, pdf, CaseRef(run.run_key))
         await self._tools.db.execute(
             """update freezes set status = 'UNDER_REVIEW'
                where run_key = $1 and freeze_id = any($2) and status = 'ACTIVE'""",
@@ -78,7 +73,7 @@ class Desk:
         )
         await self._tools.rules.change(run.run_key, event.payload)
         for freeze_id in event.payload["freezes_under_review"]:
-            self._spawn(confirm_again(self._tools, run, freeze_id, document["id"]), freeze_id)
+            self._spawn(confirm_again(self._tools, run, freeze_id, event.payload["document"]["id"]), freeze_id)
 
     async def on_freeze_lapsed(self, event: Event) -> None:
         """The money is loose again. The case sees that when it wakes up."""

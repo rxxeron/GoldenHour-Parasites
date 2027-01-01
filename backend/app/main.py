@@ -21,7 +21,8 @@ from app.llm.advisor import Advisor
 from app.llm.client import open_llm
 from app.portal.api import router as portal_api
 from app.portal.setup import prepare_portal
-from app.rules.finder import RuleBook
+from app.rules.documents import load_library
+from app.rules.finder import open_rule_book
 from app.settings import load_settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -36,8 +37,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     city = City(settings.city_url, settings.city_key)
     llm = await open_llm(db, settings.gemini_key, spare=settings.spare_model)
     advisor = Advisor(db, settings.gemini_key)
+    rules = await open_rule_book(db, llm, city)
     signals = Signals()
-    desk = Desk(Tools(db, city, llm, advisor, Clock(), signals, RuleBook(db, llm)))
+    desk = Desk(Tools(db, city, llm, advisor, Clock(), signals, rules))
 
     async def connect_bank(event: Event) -> None:
         await city.connect_bank(event.run_id, event.payload["bank"], event.payload["token"])
@@ -61,7 +63,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.db = db
     app.state.intake = intake
 
-    background = [asyncio.create_task(worker.run()), asyncio.create_task(pick_up_work())]
+    background = [
+        asyncio.create_task(worker.run()),
+        asyncio.create_task(pick_up_work()),
+        asyncio.create_task(load_library(db, city, llm)),
+    ]
     yield
     for task in background:
         task.cancel()
