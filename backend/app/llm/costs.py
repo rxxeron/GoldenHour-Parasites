@@ -53,7 +53,7 @@ class Tokens:
 
     def cost(self, model: str) -> Decimal:
         price = PRICES[model]
-        full_price = self.input - self.cached
+        full_price = max(self.input - self.cached, 0)
         return (full_price * price.input + self.cached * price.cached + self.output * price.output) / 1_000_000
 
 

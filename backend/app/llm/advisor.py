@@ -1,5 +1,6 @@
 """A second opinion on a theft report. It is advice: the bank's rule and the records still decide every freeze."""
 
+import asyncio
 import logging
 import time
 
@@ -38,14 +39,25 @@ class Advisor:
         started = time.monotonic()
         body = {"model": MODEL, "input": material, "questions": {"theft": QUESTION}}
         try:
-            response = await self._http.post(URL, headers={"x-goog-api-key": self._api_key}, json=body)
-            response.raise_for_status()
-            answer = response.json()
-            likelihood = float(answer["answers"]["theft"]["noul"])
-        except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
-            logger.warning("No second opinion: %s", type(error).__name__)
+            async with asyncio.timeout(TIME_LIMIT):
+                response = await self._http.post(URL, headers={"x-goog-api-key": self._api_key}, json=body)
+                response.raise_for_status()
+                answer = response.json()
+                likelihood = float(answer["answers"]["theft"]["noul"])
+        except (TimeoutError, httpx.HTTPError, KeyError, TypeError, ValueError) as error:
+            name = "TIMED_OUT" if isinstance(error, TimeoutError) else type(error).__name__
+            logger.warning("No second opinion: %s", name)
+            await self._save(case, Tokens(), round((time.monotonic() - started) * 1000), name)
             return None
         tokens = Tokens(input=(answer.get("usage") or {}).get("total_tokens") or 0)
         took_ms = round((time.monotonic() - started) * 1000)
-        await save_call(self._db, case, task="SECOND_OPINION", model=MODEL, tokens=tokens, took_ms=took_ms, error=None)
+        await self._save(case, tokens, took_ms, None)
         return likelihood
+
+    async def _save(self, case: CaseRef, tokens: Tokens, took_ms: int, error: str | None) -> None:
+        try:
+            await save_call(
+                self._db, case, task="SECOND_OPINION", model=MODEL, tokens=tokens, took_ms=took_ms, error=error
+            )
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError):
+            logger.exception("Can't save the cost of SECOND_OPINION")

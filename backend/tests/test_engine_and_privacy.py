@@ -40,7 +40,7 @@ def test_privacy_hides_other_bank_accounts_but_keeps_own_and_document_ids():
     assert privacy.hide_accounts(None) is None
 
 
-@pytest.mark.parametrize("kind", ["MESSAGE", "ANSWER", "REPLY", "CLOSE"])
+@pytest.mark.parametrize("kind", ["MESSAGE", "ANSWER", "REPLY", "CLOSE", "NOTE", "FILE"])
 def test_privacy_step_redacts_callers_words_for_freeze_bank_only(kind: str):
     privacy = Privacy("NEON", NAMES)
     raw = {
@@ -54,10 +54,7 @@ def test_privacy_step_redacts_callers_words_for_freeze_bank_only(kind: str):
 
     foreign = privacy.step(dict(raw), is_home=False)
     assert foreign["result"] is None
-    if kind in ("MESSAGE", "CLOSE"):
-        assert foreign["reason"] is None
-    else:
-        assert foreign["reason"] == "Internal reason mentioning an account at Skyline Bank"
+    assert foreign["reason"] is None
     assert foreign["summary"] == "From an account at Byte City Bank to NB-4471"
     assert foreign["unsure"] == "Check an account at Doel Wallet and NB-4471"
     assert foreign["evidence"] == ["TX-1", "an account at Byte City Bank", "NB-4471", "NB-C14"]

@@ -9,7 +9,7 @@ import httpx
 REQUESTS_PER_SECOND = 9  # The city allows 10 for each run
 TRIES = 4
 NO_RUN = ""  # For the bank documents, which have a limit of their own
-NOT_DONE = {429, 500, 503}  # The city did nothing, so the same request can be sent again
+NOT_DONE = {429, 500, 502, 503}  # Safe to retry; 504 may have taken effect and is handled by CaseFile
 
 
 class CityError(Exception):
@@ -99,9 +99,16 @@ class City:
     async def _request(
         self, run_id: str, method: str, path: str, body: dict | None = None, headers: dict | None = None
     ) -> httpx.Response:
+        idempotent = method == "GET" or "Idempotency-Key" in (headers or {})
         for tries_left in reversed(range(TRIES)):
             await self._paces[run_id].wait()
-            response = await self._http.request(method, path, json=body, headers=headers)
+            try:
+                response = await self._http.request(method, path, json=body, headers=headers)
+            except (httpx.TransportError, httpx.TimeoutException):
+                if not (idempotent and tries_left):
+                    raise
+                await asyncio.sleep(TRIES - tries_left)
+                continue
             if response.is_success:
                 return response
             error = _read_error(response)

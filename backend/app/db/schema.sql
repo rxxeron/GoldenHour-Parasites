@@ -30,6 +30,7 @@ create table if not exists events (
     primary key (run_key, n)
 );
 create index if not exists events_waiting on events (run_key, n) where handled_at is null;
+create index if not exists events_by_kind on events (run_key, kind, n);
 
 -- A case we opened in the city.
 create table if not exists cases (
@@ -71,9 +72,13 @@ create table if not exists steps (
 alter table steps add column if not exists pattern text[] not null default '{}';
 alter table steps add column if not exists correction_key bigint;
 create index if not exists steps_by_case on steps (case_key, step_key);
+create index if not exists steps_by_run on steps (run_key, step_key);
 
 -- The same step is written once, even when a case starts again after a restart.
 create unique index if not exists steps_once on steps (case_key, kind, md5(summary || coalesce(result, '')));
+create unique index if not exists steps_once_no_case
+    on steps (run_key, coalesce(message_id, ''), kind, md5(summary || coalesce(result, '')))
+    where case_key is null;
 
 -- Every customer message, what we understood, and the case it belongs to (empty when it needed none).
 create table if not exists messages (
@@ -91,6 +96,7 @@ create table if not exists messages (
     understood    jsonb,
     primary key (run_key, message_id)
 );
+create index if not exists messages_by_case on messages (case_key, at, message_id);
 
 -- Requests to people and banks. `name` is ours, so a case that starts again finds the request it already sent.
 create table if not exists actions (
@@ -114,6 +120,7 @@ create table if not exists movements (
     to_bank      text not null,
     primary key (case_key, ref)
 );
+create index if not exists movements_by_to_account on movements (to_account);
 
 -- Rules that a bank changed during a run.
 create table if not exists rule_changes (
@@ -141,3 +148,4 @@ create table if not exists freezes (
     renewed_at timestamptz not null,                       -- city time. Only a temporary freeze is renewed
     primary key (run_key, freeze_id)
 );
+create index if not exists freezes_by_case on freezes (case_key);

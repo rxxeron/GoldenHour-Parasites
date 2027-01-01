@@ -67,8 +67,9 @@ class Numbers(BaseModel):
 
 async def read_pdf(llm: LLM, file: bytes, case: CaseRef) -> FileFacts:
     """Read a caller's file. Look up every id it gives: in a blurred photo a digit can be wrong."""
+    pages = await asyncio.to_thread(_text_inside, file)
     reading = llm.ask("READ_FILE", case, FileFacts, READ, _pages(file), seconds=SECONDS)
-    if all(len(page) >= ENOUGH_TEXT for page in await asyncio.to_thread(_text_inside, file) or [""]):
+    if pages and all(len(page) >= ENOUGH_TEXT for page in pages):
         return await reading
     facts, numbers = await asyncio.gather(reading, _second_reading(llm, file, case))
     if numbers and (difference := _difference(facts, numbers)):
@@ -119,7 +120,7 @@ async def pdf_text(llm: LLM, file: bytes, case: CaseRef) -> str:
 def _text_inside(file: bytes) -> list[str]:
     try:
         return [page.extract_text().strip() for page in PdfReader(io.BytesIO(file)).pages]
-    except PyPdfError:
+    except (PyPdfError, ValueError, KeyError, IndexError, TypeError, AttributeError):
         return []  # The LLM may still be able to read it
 
 
