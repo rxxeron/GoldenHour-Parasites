@@ -18,6 +18,7 @@ class CityError(Exception):
         super().__init__(f"{code}: {message}")
         self.code = code
         self.can_retry = status in NOT_DONE
+        self.case_id: str | None = None  # With MESSAGE_IN_CASE: the case that already has the message
 
 
 class City:
@@ -36,15 +37,62 @@ class City:
     async def events_after(self, run_id: str, n: int) -> list[dict]:
         return (await self._send(run_id, "GET", f"/runs/{run_id}/inbox?after={n}"))["events"]
 
+    async def run(self, run_id: str) -> dict:
+        return await self._send(run_id, "GET", f"/runs/{run_id}")
+
+    async def transfer(self, run_id: str, ref: str) -> dict:
+        return await self._send(run_id, "GET", f"/runs/{run_id}/transfers/{ref}")
+
+    async def account(self, run_id: str, account_id: str) -> dict:
+        return await self._send(run_id, "GET", f"/runs/{run_id}/accounts/{account_id}")
+
+    async def transfers_of(self, run_id: str, account_id: str) -> list[dict]:
+        return (await self._send(run_id, "GET", f"/runs/{run_id}/accounts/{account_id}/transfers"))["transfers"]
+
+    async def file(self, run_id: str, file_id: str) -> bytes:
+        return (await self._request(run_id, "GET", f"/runs/{run_id}/files/{file_id}")).content
+
     async def reply(self, run_id: str, message_id: str, text: str) -> None:
         await self._send(run_id, "POST", f"/runs/{run_id}/messages/{message_id}/reply", {"message": text})
 
-    async def _send(self, run_id: str, method: str, path: str, body: dict | None = None) -> dict:
+    async def open_case(self, run_id: str, message_id: str) -> str:
+        try:
+            return (await self._send(run_id, "POST", f"/runs/{run_id}/cases", {"message_ids": [message_id]}))["case_id"]
+        except CityError as error:
+            if error.case_id:  # We opened it before a restart
+                return error.case_id
+            raise
+
+    async def add_message(self, run_id: str, case_id: str, message_id: str) -> None:
+        try:
+            await self._send(run_id, "POST", f"/runs/{run_id}/cases/{case_id}/messages", {"message_id": message_id})
+        except CityError as error:
+            if error.case_id != case_id:
+                raise
+
+    async def start_action(self, run_id: str, case_id: str, request: dict, key: str) -> dict:
+        path = f"/runs/{run_id}/cases/{case_id}/actions"
+        return await self._send(run_id, "POST", path, request, {"Idempotency-Key": key})
+
+    async def action(self, run_id: str, action_id: str) -> dict:
+        return await self._send(run_id, "GET", f"/runs/{run_id}/actions/{action_id}")
+
+    async def close_case(self, run_id: str, case_id: str, closing: dict) -> None:
+        await self._send(run_id, "POST", f"/runs/{run_id}/cases/{case_id}/close", closing)
+
+    async def _send(
+        self, run_id: str, method: str, path: str, body: dict | None = None, headers: dict | None = None
+    ) -> dict:
+        return (await self._request(run_id, method, path, body, headers)).json()
+
+    async def _request(
+        self, run_id: str, method: str, path: str, body: dict | None = None, headers: dict | None = None
+    ) -> httpx.Response:
         for tries_left in reversed(range(TRIES)):
             await self._paces[run_id].wait()
-            response = await self._http.request(method, path, json=body)
+            response = await self._http.request(method, path, json=body, headers=headers)
             if response.is_success:
-                return response.json()
+                return response
             error = _read_error(response)
             if not (error.can_retry and tries_left):
                 raise error
@@ -55,7 +103,9 @@ class City:
 def _read_error(response: httpx.Response) -> CityError:
     try:
         body = response.json()
-        return CityError(response.status_code, body["error"], body["message"])
+        error = CityError(response.status_code, body["error"], body["message"])
+        error.case_id = body.get("case_id")
+        return error
     except (ValueError, KeyError, TypeError):
         return CityError(response.status_code, "NO_ERROR_CODE", f"HTTP {response.status_code}")
 

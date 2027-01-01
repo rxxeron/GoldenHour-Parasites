@@ -8,6 +8,7 @@ import httpx
 
 from app.engine import store
 from app.engine.city import City, CityError
+from app.engine.signals import Signals
 from app.engine.store import Run
 from app.engine.worker import Worker
 
@@ -15,10 +16,11 @@ logger = logging.getLogger(__name__)
 
 
 class Intake:
-    def __init__(self, db: asyncpg.Pool, city: City, worker: Worker, city_url: str):
+    def __init__(self, db: asyncpg.Pool, city: City, worker: Worker, signals: Signals, city_url: str):
         self._db = db
         self._city = city
         self._worker = worker
+        self._signals = signals
         self._city_url = city_url
         self._catching_up: dict[int, asyncio.Task] = {}
 
@@ -28,6 +30,7 @@ class Intake:
         if not is_new:
             return
         self._worker.wake()
+        self._signals.fire(run.run_key)
         _, has_gap = await store.last_event_before_a_gap(self._db, run.run_key)
         if has_gap and run.run_key not in self._catching_up:
             task = asyncio.create_task(self.catch_up(run))
@@ -54,3 +57,4 @@ class Intake:
         for payload in missed:
             await store.save_event(self._db, self._city_url, payload)
         self._worker.wake()
+        self._signals.fire(run.run_key)
