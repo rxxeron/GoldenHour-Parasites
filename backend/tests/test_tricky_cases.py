@@ -164,3 +164,24 @@ async def test_an_order_in_a_payment_note_changes_nothing(db, city):
     city.says("HOW_IT_HAPPENED", "They called from the bank")
     await write_to_us(db, city, ["BC-1001"], f"{ref} was stolen", report(ref, 18_000, how="WAS_TRICKED"), opinion=0.0)
     assert frozen(city) == {"NB-2001": 18_000}
+
+
+async def test_a_quarrel_with_a_seller_we_are_unsure_about_is_no_lost_theft(db, city):
+    city.account("SK-3003", "PERSONAL", "Mitu", [0, 9_000, 8_000, 9_000, 8_000, 9_000])
+    ref = city.pay("BC-1001", "SK-3003", 40_000, minutes_ago=90)
+    model = report(ref, 40_000, wants="UNDO_PAYMENT", how="BAD_PURCHASE")
+    await write_to_us(db, city, ["BC-1001"], f"The laptop is broken, take my money back. {ref}", model)
+    assert frozen(city) == {}
+    assert city.closed["outcome"] == "REJECTED"
+    assert city.closed["message_to_caller"] == replies.NOT_A_THEFT["ENGLISH"]
+
+
+async def test_a_convincing_story_alone_frees_no_money(db, city):
+    """The model believes the owner, and nothing but a first payment from a stranger speaks against them."""
+    city.account("NB-2003", "PERSONAL", "Jony", [0, 11_000, 11_000, 11_000, 11_000, 11_000])
+    city.pay("BC-1001", "NB-2003", 30_000, minutes_ago=40)
+    freeze(city, "NB-2003", 30_000)
+    city.says("SOURCE_OF_MONEY", "My salary, it comes every month")
+    await write_to_us(db, city, ["NB-2003"], "Unfreeze my salary", FooledModel({"wants": "LIFT_FREEZE"}))
+    assert city.asked_to("RELEASE_FREEZE") == []
+    assert city.closed["outcome"] == "RELEASE_REFUSED"

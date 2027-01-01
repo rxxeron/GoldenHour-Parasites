@@ -86,9 +86,14 @@ def _signs_from_trail(trail: Trail, holding: Holding, criminal: set[str]) -> tup
     return ()
 
 
+def regrets_own_payment(facts: MessageFacts) -> bool:
+    """By their own account they chose to pay, such as for goods that turned out bad."""
+    return facts.wants == "UNDO_PAYMENT" or facts.how in ("BAD_PURCHASE", "WRONG_ACCOUNT")
+
+
 def _signs_from_report(facts: MessageFacts, payment: Transfer) -> tuple[Sign, ...]:
     """Whether the caller's story fits the payment itself."""
-    if facts.wants == "UNDO_PAYMENT" or facts.how in ("BAD_PURCHASE", "WRONG_ACCOUNT"):
+    if regrets_own_payment(facts):
         return (Sign(-2, "the caller describes a payment they chose to make and now regret", against_report=True),)
     if facts.how == "NOT_THEM" and payment.memo:
         text = f"the payment carries the memo '{payment.memo}', but the caller says they didn't make it"
