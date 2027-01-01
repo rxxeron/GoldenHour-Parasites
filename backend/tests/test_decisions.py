@@ -5,7 +5,10 @@ from datetime import date, datetime, timedelta
 from app.cases.search import pick_stolen
 from app.cases.suspicion import Verdict, assess
 from app.cases.tracing import follow
+from app.cases.understand import named_transfers
 from app.engine.ledger import CASH, Account, Entry, Month, Transfer
+from app.llm.facts import Payment
+from app.llm.messages import MessageFacts
 from app.rules.library import FREEZE_RULES, ORDINARY_ACTIVITY
 from app.rules.model import Evidence
 
@@ -113,3 +116,9 @@ def test_each_bank_gets_the_evidence_it_asks_for():
     assert Evidence.POLICE_REPORT in rules["NB-C14"].evidence_to_confirm(50_000)
     assert rules["OH-M05"].channel_at(NOW) is None
     assert rules["OH-M05"].channel_at(NOW + timedelta(minutes=20)) == "NIGHT"
+
+
+def test_a_transfer_number_is_found_however_it_is_written():
+    facts = MessageFacts.model_construct(payments=[Payment.model_construct(transfer_id="TX-7043816")])
+    assert named_transfers("tx ৭০৪৩৮১৬ dekhen", None, facts) == {"TX-7043816"}
+    assert named_transfers("TX-1 ar TX-2", "TX-3", facts) == {"TX-1", "TX-2", "TX-3", "TX-7043816"}

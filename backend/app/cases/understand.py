@@ -14,6 +14,12 @@ TRANSFER_ID = re.compile(r"\bTX-\d+\b")
 BANGLA_LETTER = re.compile(r"[\u0980-\u09ff]")
 
 
+def named_transfers(text: str, transfer_ref: str | None, facts: MessageFacts) -> set[str]:
+    """Every transfer the caller names, also when written as "tx 7043816" or with Bangla digits."""
+    refs = {*TRANSFER_ID.findall(text), transfer_ref, *(payment.transfer_id for payment in facts.payments)}
+    return refs - {None}
+
+
 async def understand(llm: LLM, message: dict, has_frozen_money: bool, case: CaseRef) -> MessageFacts:
     text = message["text"]
     try:
