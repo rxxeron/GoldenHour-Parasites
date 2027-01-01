@@ -7,8 +7,9 @@ from fastapi import HTTPException, Request
 
 from app.portal import passwords
 
-MOST_TRIES = 20
+MOST_TRIES = 15
 MOST_EMAIL_TRIES = 10
+MOST_GLOBAL_TRIES = 25
 WINDOW = 60.0  # seconds
 MOST_ADDRESSES = 10_000  # Forget old ones above this, so that a flood can't fill the memory
 
@@ -36,6 +37,7 @@ class TryLimit:
 
 _limit = TryLimit()
 _email_limit = TryLimit(most=MOST_EMAIL_TRIES, window=WINDOW)
+_global_limit = TryLimit(most=MOST_GLOBAL_TRIES, window=WINDOW)
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "::1", "testclient"})
 
 
@@ -52,8 +54,11 @@ def _client_address(request: Request) -> str | None:
 def not_a_flood(request: Request) -> None:
     """For the routes that check or make a password."""
     address = _client_address(request)
-    if address and not _limit.allows(address, time.monotonic()):
+    now = time.monotonic()
+    if address and not _limit.allows(address, now):
         raise HTTPException(429, "Too many tries. Wait a minute.", {"Retry-After": str(int(WINDOW))})
+    if address and not _global_limit.allows("all", now):
+        raise HTTPException(429, "Too many sign-in tries right now. Wait a minute.", {"Retry-After": str(int(WINDOW))})
     if passwords.too_many_waiting():
         raise HTTPException(429, "Too many people are signing in. Try again in a moment.", {"Retry-After": "5"})
 

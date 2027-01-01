@@ -114,3 +114,16 @@ async def test_get_api_banks_returns_cache_header_and_reuses_cache(monkeypatch):
     assert first.headers["cache-control"] == f"public, max-age={int(banks.BANK_NAMES_TTL)}"
     assert calls == 1
     banks.clear_bank_names_cache()
+
+
+def test_global_flood_stops_rotating_ip_bursts(monkeypatch):
+    monkeypatch.setattr(floods, "_limit", floods.TryLimit(most=15, window=60))
+    monkeypatch.setattr(floods, "_global_limit", floods.TryLimit(most=4, window=60))
+    for i in range(4):
+        req = Request({"type": "http", "headers": [(b"x-forwarded-for", f"198.51.100.{i}".encode())], "app": FastAPI()})
+        floods.not_a_flood(req)
+    with pytest.raises(HTTPException) as refused:
+        req = Request({"type": "http", "headers": [(b"x-forwarded-for", b"198.51.100.99")], "app": FastAPI()})
+        floods.not_a_flood(req)
+    assert refused.value.status_code == 429
+    assert refused.value.headers["Retry-After"] == "60"

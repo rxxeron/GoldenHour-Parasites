@@ -46,6 +46,10 @@
 			precompressed br gzip
 		}
 	}
+	@not_spa path_regexp ^/(health|events|version|\.)
+	handle @not_spa {
+		respond 404
+	}
 	handle {
 		root * /srv/portal
 		try_files {path} /index.html
