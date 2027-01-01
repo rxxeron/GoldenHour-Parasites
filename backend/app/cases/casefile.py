@@ -206,9 +206,15 @@ class CaseFile:
         event = await self._event("ACTION_RESULT", {"action_id": action_id}, ready_at + timedelta(minutes=1))
         if event:
             return event["result"]
-        while (action := await self.tools.city.action(self.run.run_id, action_id))["result"] is None:
+        deadline = min(ready_at + timedelta(minutes=15), self.run.ends_at - timedelta(seconds=30))
+        for _ in range(40):
+            action = await self.tools.city.action(self.run.run_id, action_id)
+            if action["result"] is not None:
+                return action["result"]
+            if self.now >= deadline:
+                break
             await asyncio.sleep(self.tools.clock.real_seconds(self.run.run_key, 0.5))
-        return action["result"]
+        raise TimeoutError(f"Action {action_id} did not return a result before deadline")
 
     async def _find_lost_freeze_request(self, name: str, request: dict) -> dict | None:
         """After a timeout, ask which freeze requests the banks received, so that we never freeze money twice."""

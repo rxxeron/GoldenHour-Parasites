@@ -32,7 +32,21 @@ export function App() {
       </main>
     );
   }
-  if (!me) return null;
+  if (!me) {
+    return (
+      <div className="boot-shell" role="status" aria-live="polite">
+        <div className="boot-card">
+          <div className="boot-mark" aria-hidden="true">
+            GH
+          </div>
+          <div>
+            <strong>Golden Hour</strong>
+            <div className="soft">Checking session…</div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   async function signOut() {
     try {

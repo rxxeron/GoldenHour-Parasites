@@ -15,6 +15,7 @@ from app.log_privacy import hide_phones
 logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 5
+MAX_LOOKUP_ATTEMPTS = 12  # Out-of-order events waiting for RUN_STARTED or gap catch-up
 CHECK_EVERY = 2.0  # seconds
 MAX_CONCURRENT = 10  # Keep DB pool headroom for /events acks and portal requests
 
@@ -75,6 +76,7 @@ class Worker:
 def _retry_after(event: Event, error: Exception) -> float | None:
     """Seconds until the next attempt, or None when another attempt can't help."""
     refused = isinstance(error, CityError) and not error.can_retry
-    if refused or event.attempts + 1 >= MAX_ATTEMPTS:
+    limit = MAX_LOOKUP_ATTEMPTS if isinstance(error, LookupError) else MAX_ATTEMPTS
+    if refused or event.attempts + 1 >= limit:
         return None
-    return 2.0**event.attempts
+    return min(2.0**event.attempts, 10.0)

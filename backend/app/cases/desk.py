@@ -21,6 +21,8 @@ from app.rules.questions import answer_question
 logger = logging.getLogger(__name__)
 
 WORKERS = {"THEFT": TheftCase, "RELEASE": ReleaseCase}
+MAX_CASE_RETRIES = 6
+CASE_RETRY_CAP_SECONDS = 15.0
 
 
 class Desk:
@@ -265,7 +267,37 @@ class Desk:
         existing = self._active_cases.get(case.key)
         if existing is not None and not existing.done():
             return
-        task = self._spawn(WORKERS[kind](case).work(), case.id)
+
+        async def run_with_retries() -> None:
+            for attempt in range(MAX_CASE_RETRIES + 1):
+                try:
+                    await WORKERS[kind](case).work()
+                    return
+                except Exception:  # One broken case must not stop the others
+                    if attempt >= MAX_CASE_RETRIES or case.minutes_left <= -1:
+                        logger.exception("Work on %s stopped after %s attempt(s)", case.id, attempt + 1)
+                        return
+                    still_open = await self._tools.db.fetchval(
+                        """select exists(
+                               select 1 from cases c join runs r using (run_key)
+                               where c.case_key = $1 and c.closed_at is null and r.status = 'RUNNING'
+                           )""",
+                        case.key,
+                    )
+                    if not still_open:
+                        return
+                    delay = min(float(2**attempt), CASE_RETRY_CAP_SECONDS)
+                    logger.warning(
+                        "Work on %s failed (attempt %s/%s); retrying in %.0fs",
+                        case.id,
+                        attempt + 1,
+                        MAX_CASE_RETRIES + 1,
+                        delay,
+                        exc_info=True,
+                    )
+                    await asyncio.sleep(delay)
+
+        task = self._spawn(run_with_retries(), case.id)
         self._active_cases[case.key] = task
         task.add_done_callback(lambda _: self._active_cases.pop(case.key, None))
 
