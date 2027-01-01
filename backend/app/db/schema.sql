@@ -132,6 +132,7 @@ create table if not exists rule_changes (
     changed_at timestamptz not null default now(),
     primary key (run_key, document)
 );
+alter table rule_changes add column if not exists changed_at timestamptz not null default now();
 
 -- Freezes that our requests made.
 create table if not exists freezes (
