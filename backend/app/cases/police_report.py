@@ -1,12 +1,12 @@
 """Reads a police report, and checks it against the bank's records."""
 
 from app.cases.casefile import CaseFile
-from app.engine.ledger import Transfer
+from app.cases.search import Theft
 from app.llm.client import LLMError
 from app.llm.pdfs import read_pdf
 
 
-async def check_police_report(case: CaseFile, files: tuple[dict, ...], stolen: list[Transfer]) -> str | None:
+async def check_police_report(case: CaseFile, files: tuple[dict, ...], theft: Theft) -> str | None:
     """The id of the file that fits our records: the same transaction, or the same amount.
 
     One of the two is enough, because models misread digits on scans. A difference is saved as a doubt.
@@ -20,9 +20,9 @@ async def check_police_report(case: CaseFile, files: tuple[dict, ...], stolen: l
             # The bank checks the report as well, and waiting would lose the money for certain
             await case.note("FILE", f"Could not read {file['id']}", unsure="Whether the police report fits our records")
             return file["id"]
-        refs = {payment.transfer_id for payment in facts.payments} & {theft.ref for theft in stolen}
+        refs = {payment.transfer_id for payment in facts.payments} & theft.refs
         amounts = {payment.amount for payment in facts.payments}
-        same_amount = bool(amounts & {sum(theft.amount for theft in stolen), *(theft.amount for theft in stolen)})
+        same_amount = bool(amounts & {theft.total, *(transfer.amount for transfer in theft.transfers)})
         doubt = None
         if refs and not same_amount:
             doubt = "The amount on the report looks different. It can be a misread digit, and the transaction fits"

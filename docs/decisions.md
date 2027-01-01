@@ -1,0 +1,61 @@
+# Design decisions
+
+What we chose, what we rejected, and where the design stops. Each part owner adds their own.
+
+## The LLM reads, code decides
+
+**Chosen:** A model turns messages and files into facts, such as "20,000 Tk, tricked by phone". Code looks those facts up in the bank's records and decides. A model never calls the city's API.
+
+**Rejected:** An agent that picks its own tools. A caller can write anything, and one message with a hidden order could then freeze an innocent person's money. It would also cost more and decide differently each time.
+
+**Limit:** If a model misreads what someone wants, the case starts on the wrong path. Every case goes back to the records, so a wrong reading can delay a freeze but can't cause one alone.
+
+## Many weak signs instead of one rule
+
+**Chosen:** Each account that stolen money reached gets a score from plain signs: first payment from a stranger, far more money than in its usual month, money that leaves within the hour, a new SIM. Signs of an honest life count against it, such as earlier dealings with the payer or steady months of business. Three points or more means freeze. One or two means ask and watch.
+
+**Why:** The City Banking Office and Byte City Bank both warn that one sign proves nothing. An officer can read every sign in the case and disagree with it.
+
+**Rejected:** Letting a model judge the account, because nobody could check why. We do ask a decision model for its opinion, but it counts for one point at most.
+
+**Limit:** The weights come from the banks' documents and twelve practice cases. We have no large set of past cases to tune them on.
+
+## Accounts from one attack are judged together
+
+**Chosen:** When an attack empties a wallet into three accounts in two minutes, one clear mule makes the other two more suspicious.
+
+**Why:** Judged alone, two accounts in a practice case looked almost normal. We watched them, and 40,000 Tk was taken out as cash.
+
+## Stolen money leaves first
+
+**Chosen:** If an account holds its owner's money and stolen money, we assume that the stolen part moves on first. Small payments to familiar shops don't count.
+
+**Why:** It follows how the crew works, and we never freeze more than the stolen amount that should still be there.
+
+**Rejected:** Freezing the whole balance, which the banks forbid. Splitting every payment in proportion, which would spread tiny freezes over honest shops.
+
+## A case is an ordinary function that can start again
+
+**Chosen:** Every request has a name, and its result is saved under that name. After a restart the function runs again from the top, and requests that were already made return their saved result.
+
+**What we learned:** We killed the backend while a freeze request was on its way. It then calculated the amount again, got a lower number, and froze the owner's own money on top. Now a request that was already sent always counts with its own amount, and a test checks this.
+
+**Rejected:** Keeping the state of each case in memory, which a restart loses. A separate queue system, which is one more thing that can fail on the day.
+
+**Limit:** One process handles all cases. That is plenty for five banks, but a second copy would need a lock on each case.
+
+## When a bank doesn't answer
+
+**Chosen:** "The bank is down" means nothing happened, so we send the request again. "No answer" means that it may have worked, so for a freeze we first ask the city which requests the bank received.
+
+**Why:** Sending a freeze twice could lock an innocent person's money twice. In a practice case the lost request had in fact arrived, and we found it this way.
+
+## The API beats the document
+
+Neon's circular says that a temporary freeze lasts 30 minutes. In our test the city ended one after 20. So we renew after 10 minutes, and keep renewing until the police report arrives.
+
+## Replies never leak
+
+**Chosen:** What we tell a caller about a theft or a freeze comes from fixed texts in Bangla, Banglish and English. They never contain another person's name, balance or account.
+
+**Rejected:** Letting a model write these replies. They would sound warmer, but one slip would break the privacy rules.
