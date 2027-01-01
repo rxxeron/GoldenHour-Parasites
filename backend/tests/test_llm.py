@@ -94,7 +94,8 @@ async def test_the_cost_is_saved_with_the_thinking(connect, db):
 @pytest.mark.parametrize("bad", [SLOW, failure(400), failure(503), httpx.Response(200, text="<html>")])
 async def test_the_backup_takes_over(connect, bad):
     models = FakeModels(bad, answer({"number": 8}))
-    assert (await ask(connect(models))).number == 8
+    async with asyncio.timeout(3):
+        assert (await ask(connect(models))).number == 8
     assert models.asked == ["main", "backup"]
 
 
