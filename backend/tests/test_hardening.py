@@ -251,3 +251,31 @@ async def test_two_tier_spray_blocks_fake_emails_without_locking_out_valid_judge
         assert locked.status_code == 429
 
     assert accounts.UNKNOWN_USER is not None
+
+
+async def test_malformed_lifecycle_events_return_422_and_health_checks_db_and_worker(monkeypatch):
+    monkeypatch.setattr(app.state, "settings", SimpleNamespace(city_key="test-city-key"), raising=False)
+    headers = {"Authorization": "Bearer test-city-key"}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://backend.test") as client:
+        for bad in (
+            {"run_id": "R-1", "n": 1, "kind": "RUN_STARTED", "at": "2027-01-01T00:00:00Z"},
+            {"run_id": "R-1", "n": 1, "kind": "BANK_JOINED", "at": "2027-01-01T00:00:00Z", "bank": "BCB"},
+            {"run_id": "R-1", "n": 1, "kind": "MESSAGE", "at": "not-a-timestamp"},
+        ):
+            r = await client.post("/events", headers=headers, json=bad)
+            assert r.status_code == 422
+
+        class BrokenDB:
+            async def fetchval(self, _sql: str):
+                raise RuntimeError("db down")
+
+        monkeypatch.setitem(app.state._state, "db", BrokenDB())
+        monkeypatch.setitem(app.state._state, "worker_task", None)
+        assert (await client.get("/health")).status_code == 503
+
+        done_task = asyncio.create_task(asyncio.sleep(0))
+        await done_task
+        monkeypatch.setitem(app.state._state, "db", None)
+        monkeypatch.setitem(app.state._state, "worker_task", done_task)
+        assert (await client.get("/health")).status_code == 503

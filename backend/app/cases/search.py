@@ -101,11 +101,25 @@ async def _look_in_records(case: CaseFile, named: set[str], callers: list[Caller
 
 
 async def _ask_for_transfers(case: CaseFile, callers: list[Caller]) -> set[str]:
+    """Ask for transfer ID and payment proof, returning as soon as either gives us a transfer ref."""
     questions = ("TRANSACTION_ID", "PAYMENT_PROOF")
-    answers = await asyncio.gather(*(case.ask(info, callers[0].message_id) for info in questions))
-    given = [answer for answer in answers if answer]
-    written = {ref for answer in given for ref in TRANSFER_ID.findall(answer.text)}
-    return written | await _read_files(case, [file for source in (*callers, *given) for file in source.files])
+    pending = {asyncio.create_task(case.ask(info, callers[0].message_id)) for info in questions}
+    refs = await _read_files(case, [file for source in callers for file in source.files])
+    try:
+        while pending and not refs:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                answer = task.result()
+                if not answer:
+                    continue
+                refs |= set(TRANSFER_ID.findall(answer.text))
+                refs |= await _read_files(case, answer.files)
+    finally:
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+    return refs
 
 
 async def _read_files(case: CaseFile, files: Iterable[dict]) -> set[str]:

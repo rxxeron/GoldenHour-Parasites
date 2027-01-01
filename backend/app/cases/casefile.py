@@ -212,17 +212,21 @@ class CaseFile:
 
     async def _find_lost_freeze_request(self, name: str, request: dict) -> dict | None:
         """After a timeout, ask which freeze requests the banks received, so that we never freeze money twice."""
+        known_ids = {money.freeze_id for money in await self.held_money()}
         for look in range(10):
             listed = await self.act(f"{name}.{look}", {"type": "LIST_REQUESTS"})
             found = [
                 sent
                 for sent in listed["requests"]
-                if sent["account_id"] == request["account_id"] and sent["amount"] == request["amount"]
+                if sent["account_id"] == request["account_id"]
+                and sent["amount"] == request["amount"]
+                and sent.get("freeze_id") not in known_ids
             ]
             if not found:
                 return None
             if found[-1]["status"] != "PENDING":
                 return found[-1]
+            await asyncio.sleep(self.tools.clock.real_seconds(self.run.run_key, 0.5))
         return None
 
     async def _event(self, kind: str, fields: dict, until: datetime) -> dict | None:

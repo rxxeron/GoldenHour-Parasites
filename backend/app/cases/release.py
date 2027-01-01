@@ -45,7 +45,9 @@ class ReleaseCase:
         source = await self._case.ask("SOURCE_OF_MONEY", caller.message_id)
         released, kept, evidence = 0, [], [source.evidence_id] if source else []
         for account, freeze in frozen:
-            reason = await self._reason_to_keep(caller, account, freeze, source)
+            reason, ref = await self._reason_to_keep(caller, account, freeze, source)
+            if ref:
+                evidence.append(ref)
             evidence.append(account.id)
             if reason is None:
                 released += freeze.amount
@@ -69,23 +71,24 @@ class ReleaseCase:
 
     async def _reason_to_keep(
         self, caller: Caller, account: Account, freeze: Freeze, source: Answer | None
-    ) -> str | None:
-        """None when the money was released."""
+    ) -> tuple[str | None, str | None]:
+        """(None, ref) when the money was released, or (reason, ref) when kept."""
         case = self._case
         statement = await case.ledger.statement(account.id)
         payment = await self._frozen_payment(account, freeze, statement)
         if payment is None:
-            return "no payment of that size reached the account"
+            return "no payment of that size reached the account", None
         usual = ORDINARY_ACTIVITY.get(account.bank, {}).get(account.type)
         signs = assess(account, statement, payment.ref, usual, case.now).signs
-        if theft := await self._theft_that_brought(payment, account):
+        theft = await self._theft_that_brought(payment, account)
+        if theft:
             signs += (Sign(2, f"case {theft} traced stolen money to this account"),)
         assessment = Assessment(account.id, signs)
         fits, why = await self._story_fits(source, payment, statement)
         rule = await case.tools.rules.release_rule(case.run.run_key, account.bank, case.now)
         documents = [rule.document] if rule else []
         evidence = [payment.ref, account.id, *([source.evidence_id] if source else [])]
-        release = fits and assessment.verdict is Verdict.HONEST  # A good story alone never frees money
+        release = fits and not theft and assessment.verdict is Verdict.HONEST  # Traced stolen money never frees
         await case.note(
             "DECISION",
             f"{'Release' if release else 'Keep'} the freeze of {freeze.amount:,} Tk in {account.id}",
@@ -95,7 +98,7 @@ class ReleaseCase:
             unsure=assessment.reasons if assessment.verdict is Verdict.UNSURE else None,
         )
         if not release:
-            return f"{why}. {assessment.reasons}"
+            return f"{why}. {assessment.reasons}", payment.ref
         request = {
             "type": "RELEASE_FREEZE",
             "freeze_id": freeze.id,
@@ -110,7 +113,9 @@ class ReleaseCase:
             documents=documents,
             evidence=evidence,
         )
-        return None if result["status"] == "ACCEPTED" else f"the bank refused: {result.get('reason', result['status'])}"
+        if result["status"] == "ACCEPTED":
+            return None, payment.ref
+        return f"the bank refused: {result.get('reason', result['status'])}", payment.ref
 
     async def _frozen_payment(self, account: Account, freeze: Freeze, statement: list[Entry]) -> Entry | None:
         """For our own freeze, the payment that the theft case traced. Otherwise the last one that is big enough."""

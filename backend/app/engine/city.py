@@ -7,7 +7,7 @@ from collections import defaultdict
 import httpx
 
 REQUESTS_PER_SECOND = 9  # The city allows 10 for each run
-TRIES = 4
+TRIES = 3
 NO_RUN = ""  # For the bank documents, which have a limit of their own
 NOT_DONE = {429, 500, 502, 503}  # Safe to retry; 504 may have taken effect and is handled by CaseFile
 
@@ -25,7 +25,7 @@ class CityError(Exception):
 class City:
     def __init__(self, url: str, key: str):
         self._http = httpx.AsyncClient(
-            base_url=f"{url}/v1", headers={"Authorization": f"Bearer {key}"}, timeout=httpx.Timeout(15)
+            base_url=f"{url}/v1", headers={"Authorization": f"Bearer {key}"}, timeout=httpx.Timeout(10)
         )
         self._paces: defaultdict[str, Pace] = defaultdict(lambda: Pace(REQUESTS_PER_SECOND))
 

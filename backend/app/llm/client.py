@@ -110,11 +110,17 @@ class LLM:
         order = [only] if only else list(self._order)
         if self._spare and isinstance(content, str) and not only:
             order.insert(1, self._spare.model)
+        deadline = time.monotonic() + (seconds if only else max(seconds * 2, seconds + 20))
         for model in order:
-            if errors and len(errors) == len(order) - 1:
+            remaining = deadline - time.monotonic()
+            if errors and remaining <= 0.5:
+                errors.append("DEADLINE_EXCEEDED")
+                break
+            if errors and len(errors) == len(order) - 1 and remaining > PAUSE + 1:
                 await asyncio.sleep(PAUSE)
+                remaining = deadline - time.monotonic()
             started = time.monotonic()
-            reply = await self._call(model, request, shape, seconds)
+            reply = await self._call(model, request, shape, min(seconds, max(remaining, 1.0)), deadline)
             took_ms = round((time.monotonic() - started) * 1000)
             await self._save(case, task=task, model=model, reply=reply, took_ms=took_ms)
             if reply.answer is not None:
@@ -124,15 +130,17 @@ class LLM:
         raise LLMError(f"{task}: {', '.join(errors)}")
 
     async def _call[Answer: BaseModel](
-        self, model: str, request: dict, shape: type[Answer], seconds: float
+        self, model: str, request: dict, shape: type[Answer], seconds: float, deadline: float
     ) -> Reply[Answer]:
         spare = self._spare if self._spare and self._spare.model == model else None
         try:
-            async with asyncio.timeout(seconds), self._free:
-                if spare:
-                    response = await self._ask_spare(spare, request)
-                else:
-                    response = await self._http.post(URL, json={"model": model, **request})
+            async with asyncio.timeout(max(deadline - time.monotonic(), 0.5)), self._free:
+                call_limit = min(seconds, max(deadline - time.monotonic(), 0.5))
+                async with asyncio.timeout(call_limit):
+                    if spare:
+                        response = await self._ask_spare(spare, request)
+                    else:
+                        response = await self._http.post(URL, json={"model": model, **request})
             if not response.is_success:
                 return Reply(error=_error_code(response))
             body = response.json()
