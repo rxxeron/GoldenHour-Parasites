@@ -16,6 +16,7 @@
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "strict-origin-when-cross-origin"
+		Content-Security-Policy "frame-ancestors 'none'"
 	}
 	# Every request, accepted or not: time, address, headers, status, size and how long it took.
 	# Caddy hides the Authorization and Cookie headers. What the city sent is in the events table.
