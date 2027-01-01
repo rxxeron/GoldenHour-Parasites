@@ -1,0 +1,109 @@
+"""Officer corrections recorded against case steps.
+
+An officer can flag a recorded step as wrong and explain why. Each bank sees only its own
+officers' corrections so internal notes and officer emails never cross banks.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+
+import asyncpg
+
+
+@dataclass(frozen=True)
+class StepCorrection:
+    correction_key: int
+    step_key: int
+    written_by: str
+    why: str
+    written_at: datetime
+
+
+@dataclass(frozen=True)
+class CorrectionSummary:
+    correction_key: int
+    case_key: int
+    case_id: str
+    run_id: str
+    step_key: int
+    step_kind: str
+    step_summary: str
+    written_by: str
+    why: str
+    written_at: datetime
+
+
+async def corrections_for_case(db: asyncpg.Pool, case_key: int, bank: str) -> dict[int, list[StepCorrection]]:
+    """Corrections written by this bank for steps of this case, grouped by step_key."""
+    rows = await db.fetch(
+        """select oc.correction_key, oc.step_key, u.email as written_by, oc.why, oc.written_at
+           from officer_corrections oc
+           join steps s on s.step_key = oc.step_key
+           join portal_users u on u.user_key = oc.written_by
+           where s.case_key = $1 and oc.bank = $2
+           order by oc.written_at, oc.correction_key""",
+        case_key,
+        bank,
+    )
+    by_step: dict[int, list[StepCorrection]] = {}
+    for row in rows:
+        item = StepCorrection(**row)
+        by_step.setdefault(item.step_key, []).append(item)
+    return by_step
+
+
+async def add_correction(
+    db: asyncpg.Pool,
+    *,
+    bank: str,
+    user_key: int,
+    case_key: int,
+    step_key: int,
+    why: str,
+) -> StepCorrection | None:
+    """None when the step doesn't belong to a case visible to this bank."""
+    allowed = await db.fetchval(
+        """select true
+           from steps s
+           join cases c on c.case_key = s.case_key
+           where s.case_key = $1 and s.step_key = $2
+             and (c.bank = $3 or exists (
+                 select 1 from freezes f where f.case_key = c.case_key and f.bank = $3
+             ))""",
+        case_key,
+        step_key,
+        bank,
+    )
+    if not allowed:
+        return None
+    row = await db.fetchrow(
+        """insert into officer_corrections (step_key, bank, written_by, why)
+           values ($1, $2, $3, $4)
+           returning correction_key, step_key,
+                     (select email from portal_users where user_key = $3) as written_by,
+                     why, written_at""",
+        step_key,
+        bank,
+        user_key,
+        why,
+    )
+    assert row is not None
+    return StepCorrection(**row)
+
+
+async def list_corrections(db: asyncpg.Pool, bank: str) -> list[CorrectionSummary]:
+    """All corrections recorded by this bank, newest first."""
+    rows = await db.fetch(
+        """select oc.correction_key, c.case_key, c.case_id, r.run_id,
+                  s.step_key, s.kind as step_kind, s.summary as step_summary,
+                  u.email as written_by, oc.why, oc.written_at
+           from officer_corrections oc
+           join steps s on s.step_key = oc.step_key
+           join cases c on c.case_key = s.case_key
+           join runs r on r.run_key = c.run_key
+           join portal_users u on u.user_key = oc.written_by
+           where oc.bank = $1
+           order by oc.written_at desc, oc.correction_key desc""",
+        bank,
+    )
+    return [CorrectionSummary(**row) for row in rows]

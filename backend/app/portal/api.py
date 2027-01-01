@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AfterValidator, BaseModel, Field
 
-from app.portal import accounts, banks, cases, documents, money_map, notices
+from app.portal import accounts, banks, cases, corrections, documents, money_map, notices
 from app.portal.access import COOKIE, ActiveOfficer, Database, SignedIn, admin
 
 
@@ -37,6 +37,10 @@ def _plain_text(text: str) -> str:
 class NoticeForm(BaseModel):
     title: Annotated[str, Field(max_length=200), AfterValidator(_plain_text)]
     body: Annotated[str, Field(max_length=4000), AfterValidator(_plain_text)]
+
+
+class CorrectionForm(BaseModel):
+    why: Annotated[str, Field(max_length=2000), AfterValidator(_plain_text)]
 
 
 router = APIRouter(prefix="/api")
@@ -136,6 +140,23 @@ async def list_freezes(officer: ActiveOfficer, db: Database) -> list[cases.Freez
 @router.get("/linked-cases")
 async def list_linked_cases(officer: ActiveOfficer, db: Database) -> list[money_map.LinkedCluster]:
     return await money_map.list_linked_clusters(db, officer.bank)
+
+
+@router.get("/corrections")
+async def list_corrections(officer: ActiveOfficer, db: Database) -> list[corrections.CorrectionSummary]:
+    return await corrections.list_corrections(db, officer.bank)
+
+
+@router.post("/cases/{case_key}/steps/{step_key}/corrections", status_code=201)
+async def add_correction(
+    case_key: int, step_key: int, form: CorrectionForm, officer: ActiveOfficer, db: Database
+) -> corrections.StepCorrection:
+    saved = await corrections.add_correction(
+        db, bank=officer.bank, user_key=officer.user_key, case_key=case_key, step_key=step_key, why=form.why
+    )
+    if saved is None:
+        raise HTTPException(404, "There is no such step.")
+    return saved
 
 
 @admin_router.get("/officers")

@@ -125,7 +125,15 @@ async def test_an_officer_reaches_no_admin_route(app):
 
 async def test_an_admin_is_not_an_officer(app):
     admin = await sign_in(app, ADMIN)
-    for path in ("/api/notices", "/api/documents", "/api/cases", "/api/freezes", "/api/linked-cases"):
+    officer_paths = (
+        "/api/notices",
+        "/api/documents",
+        "/api/cases",
+        "/api/freezes",
+        "/api/linked-cases",
+        "/api/corrections",
+    )
+    for path in officer_paths:
         assert (await admin.get(path)).status_code == 403, path
 
 
@@ -364,6 +372,58 @@ async def test_linked_cases_connect_shared_criminal_accounts_but_never_cash_or_h
         "C-2": False,
         "C-SKY": True,
     }
+
+
+async def test_officer_corrections_are_scoped_by_bank_and_case_step(app, db):
+    bcb = await approved_officer(app, bank="BCB", email="officer@bcb.test")
+    neon = await approved_officer(app, bank="NEON", email="officer@neon.test")
+    sky = await approved_officer(app, bank="SKY", email="officer@sky.test")
+
+    run_key = await db.fetchval("insert into runs (city_url, run_id) values ('http://city', 'R-3') returning run_key")
+    c1 = await db.fetchval(
+        """insert into cases (run_key, case_id, bank, customer_id, kind, opened_at)
+           values ($1, 'C-1', 'BCB', 'U1', 'THEFT', '2027-01-01T10:00:00Z') returning case_key""",
+        run_key,
+    )
+    c2 = await db.fetchval(
+        """insert into cases (run_key, case_id, bank, customer_id, kind, opened_at)
+           values ($1, 'C-2', 'BCB', 'U2', 'THEFT', '2027-01-01T10:01:00Z') returning case_key""",
+        run_key,
+    )
+    s1 = await db.fetchval(
+        """insert into steps (run_key, case_key, at, kind, summary)
+           values ($1, $2, '2027-01-01T10:01:00Z', 'ASSESS', 'Judged ACC-1 criminal') returning step_key""",
+        run_key,
+        c1,
+    )
+    await db.execute(
+        """insert into freezes (run_key, freeze_id, case_key, bank, account_id, amount, kind, status, basis,
+                                since, renewed_at)
+           values ($1, 'F-1', $2, 'NEON', 'ACC-1', 10000, 'TEMPORARY', 'ACTIVE', 'NB-C14',
+                   '2027-01-01T10:02:00Z', '2027-01-01T10:02:00Z')""",
+        run_key,
+        c1,
+    )
+
+    # Blank reason is refused; mismatched case/step or unrelated bank gets 404.
+    assert (await bcb.post(f"/api/cases/{c1}/steps/{s1}/corrections", json={"why": "   "})).status_code == 422
+    assert (await bcb.post(f"/api/cases/{c2}/steps/{s1}/corrections", json={"why": "Wrong case"})).status_code == 404
+    assert (await sky.post(f"/api/cases/{c1}/steps/{s1}/corrections", json={"why": "Unrelated"})).status_code == 404
+
+    # Both BCB (home) and NEON (freeze bank) can record corrections, but each sees only its own.
+    r_bcb = await bcb.post(f"/api/cases/{c1}/steps/{s1}/corrections", json={"why": "Customer is a known merchant"})
+    assert r_bcb.status_code == 201
+    r_neon = await neon.post(f"/api/cases/{c1}/steps/{s1}/corrections", json={"why": "Branch verified owner"})
+    assert r_neon.status_code == 201
+
+    bcb_steps = (await bcb.get(f"/api/cases/{c1}")).json()["steps"]
+    assert [c["why"] for c in bcb_steps[0]["corrections"]] == ["Customer is a known merchant"]
+    assert [c["why"] for c in (await bcb.get("/api/corrections")).json()] == ["Customer is a known merchant"]
+
+    neon_steps = (await neon.get(f"/api/cases/{c1}")).json()["steps"]
+    assert [c["why"] for c in neon_steps[0]["corrections"]] == ["Branch verified owner"]
+    assert [c["why"] for c in (await neon.get("/api/corrections")).json()] == ["Branch verified owner"]
+    assert (await sky.get("/api/corrections")).json() == []
 
 
 async def test_nobody_can_sign_up_as_an_admin_or_as_approved(app, db):
