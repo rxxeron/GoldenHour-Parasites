@@ -6,6 +6,7 @@ from typing import Any
 
 import asyncpg
 
+from app.portal import banks
 from app.portal.money_map import LinkedCase, LinkedCluster
 
 # A document id, such as BC-M04, has a letter after the dash
@@ -21,7 +22,7 @@ class Privacy:
 
     @classmethod
     async def of(cls, db: asyncpg.Pool, bank: str) -> "Privacy":
-        return cls(bank, {row["bank"]: row["name"] for row in await db.fetch("select bank, name from portal_banks")})
+        return cls(bank, await banks.bank_names(db))
 
     def hide_accounts(self, text: str | None) -> str | None:
         return text and ACCOUNT.sub(self._own_or_hidden, text)

@@ -53,8 +53,9 @@ admin_router = APIRouter(prefix="/admin", dependencies=[Depends(admin)])
 
 
 @router.get("/banks")
-async def list_bank_names(db: Database) -> dict[str, str]:
+async def list_bank_names(db: Database, response: Response) -> dict[str, str]:
     """For the sign-up form, so it needs no sign-in."""
+    response.headers["Cache-Control"] = f"public, max-age={int(banks.BANK_NAMES_TTL)}"
     return await banks.bank_names(db)
 
 

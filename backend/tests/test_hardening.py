@@ -1,5 +1,6 @@
-"""Security hardening checks for validation errors and sign-in throttling."""
+"""Security hardening checks for validation errors, caching, and sign-in throttling."""
 
+import asyncio
 from types import SimpleNamespace
 
 import httpx
@@ -7,7 +8,7 @@ import pytest
 from fastapi import FastAPI, HTTPException, Request
 
 from app.main import app
-from app.portal import floods
+from app.portal import banks, floods
 
 
 async def test_validation_errors_never_echo_passwords_or_event_inputs(monkeypatch):
@@ -61,3 +62,55 @@ def test_client_address_uses_rightmost_forwarded_hop_or_peer_host():
     assert floods._client_address(direct) == "192.0.2.10"
     loopback = Request({"type": "http", "headers": [], "client": ("127.0.0.1", 54321), "app": FastAPI()})
     assert floods._client_address(loopback) is None
+
+
+async def test_bank_names_caches_and_deduplicates_concurrent_queries(monkeypatch):
+    banks.clear_bank_names_cache()
+    calls = 0
+
+    class FakeDB:
+        async def fetch(self, _query: str):
+            nonlocal calls
+            calls += 1
+            await asyncio.sleep(0.01)
+            return [{"bank": "BCB", "name": "Byte City Bank"}, {"bank": "SKY", "name": "Skyline Bank"}]
+
+    db = FakeDB()
+    results = await asyncio.gather(*(banks.bank_names(db) for _ in range(10)))
+    assert calls == 1
+    assert all(r == {"BCB": "Byte City Bank", "SKY": "Skyline Bank"} for r in results)
+
+    # Mutating a returned copy must not corrupt the cached value.
+    results[0]["FAKE"] = "Injected"
+    assert "FAKE" not in await banks.bank_names(db)
+    assert calls == 1
+
+    # Expiring the TTL triggers a refresh.
+    monkeypatch.setattr(banks, "_bank_names_cache", (id(db), 0.0, {"BCB": "Old"}))
+    refreshed = await banks.bank_names(db)
+    assert calls == 2
+    assert refreshed == {"BCB": "Byte City Bank", "SKY": "Skyline Bank"}
+    banks.clear_bank_names_cache()
+
+
+async def test_get_api_banks_returns_cache_header_and_reuses_cache(monkeypatch):
+    banks.clear_bank_names_cache()
+    calls = 0
+
+    class FakeDB:
+        async def fetch(self, _query: str):
+            nonlocal calls
+            calls += 1
+            return [{"bank": "BCB", "name": "Byte City Bank"}]
+
+    monkeypatch.setattr(app.state, "db", FakeDB(), raising=False)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://backend.test") as client:
+        first = await client.get("/api/banks")
+        second = await client.get("/api/banks")
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json() == {"BCB": "Byte City Bank"}
+    assert second.json() == {"BCB": "Byte City Bank"}
+    assert first.headers["cache-control"] == f"public, max-age={int(banks.BANK_NAMES_TTL)}"
+    assert calls == 1
+    banks.clear_bank_names_cache()

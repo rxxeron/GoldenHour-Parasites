@@ -1,8 +1,15 @@
 """Each bank's access to the portal. Our service handles a bank's cases whatever its status here."""
 
+import asyncio
+import time
 from dataclasses import dataclass
+from weakref import WeakKeyDictionary
 
 import asyncpg
+
+BANK_NAMES_TTL = 300.0
+_bank_names_cache: tuple[int, float, dict[str, str]] | None = None
+_bank_names_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
 
 
 @dataclass(frozen=True)
@@ -12,9 +19,31 @@ class Bank:
     status: str  # NO_OFFICER, WAITING, APPROVED or SUSPENDED
 
 
+def clear_bank_names_cache() -> None:
+    global _bank_names_cache
+    _bank_names_cache = None
+
+
 async def bank_names(db: asyncpg.Pool) -> dict[str, str]:
-    rows = await db.fetch("select bank, name from portal_banks order by name")
-    return {row["bank"]: row["name"] for row in rows}
+    global _bank_names_cache
+    pool_id = id(db)
+    if _bank_names_cache is not None and _bank_names_cache[0] == pool_id and time.monotonic() < _bank_names_cache[1]:
+        return dict(_bank_names_cache[2])
+
+    loop = asyncio.get_running_loop()
+    lock = _bank_names_locks.setdefault(loop, asyncio.Lock())
+    async with lock:
+        if (
+            _bank_names_cache is not None
+            and _bank_names_cache[0] == pool_id
+            and time.monotonic() < _bank_names_cache[1]
+        ):
+            return dict(_bank_names_cache[2])
+        rows = await db.fetch("select bank, name from portal_banks order by name")
+        names = {row["bank"]: row["name"] for row in rows}
+        if names:
+            _bank_names_cache = (pool_id, time.monotonic() + BANK_NAMES_TTL, names)
+        return dict(names)
 
 
 async def list_banks(db: asyncpg.Pool) -> list[Bank]:
