@@ -23,6 +23,12 @@ async def confirm_again(tools: Tools, run: RunningRun, freeze_id: str, document:
     if rule is None:
         doubt = f"{document} names no way to freeze money, so {freeze_id} can't be confirmed"
         await case.note("CONFIRM", f"Could not confirm {freeze_id}", documents=[document], unsure=doubt)
+        await tools.db.execute(
+            "update freezes set status = 'REVIEW_REJECTED' where run_key = $1 and freeze_id = $2",
+            run.run_key,
+            freeze_id,
+        )
+        tools.signals.fire(run.run_key)
         return
     evidence = await _evidence(case, rule, row["account_id"], row["amount"], temporary=row["kind"] == "TEMPORARY")
     request = {"type": "CONFIRM_FREEZE", "freeze_id": freeze_id, "basis": rule.document, "evidence": evidence}
@@ -39,7 +45,7 @@ async def confirm_again(tools: Tools, run: RunningRun, freeze_id: str, document:
         "update freezes set status = $3, basis = $4, kind = coalesce($5, kind) where run_key = $1 and freeze_id = $2",
         run.run_key,
         freeze_id,
-        "ACTIVE" if accepted else "UNDER_REVIEW",
+        "ACTIVE" if accepted else "REVIEW_REJECTED",
         rule.document,
         result.get("kind"),
     )

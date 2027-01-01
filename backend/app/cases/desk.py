@@ -85,7 +85,7 @@ class Desk:
     async def on_freeze_lapsed(self, event: Event) -> None:
         """The money is loose again. The case sees that when it wakes up."""
         await self._tools.db.execute(
-            "update freezes set status = 'LAPSED' where run_key = $1 and freeze_id = $2",
+            "update freezes set status = 'LAPSED' where run_key = $1 and freeze_id = $2 and kind = 'TEMPORARY'",
             event.run_key,
             event.payload["freeze_id"],
         )

@@ -31,11 +31,18 @@ class Intake:
             return
         self._worker.wake()
         self._signals.fire(run.run_key)
-        _, has_gap = await store.last_event_before_a_gap(self._db, run.run_key)
-        if has_gap and run.run_key not in self._catching_up:
-            task = asyncio.create_task(self.catch_up(run))
+        if run.run_key not in self._catching_up:
+            task = asyncio.create_task(self._check_gap(run))
             self._catching_up[run.run_key] = task
-            task.add_done_callback(lambda _: self._catching_up.pop(run.run_key))
+            task.add_done_callback(lambda _: self._catching_up.pop(run.run_key, None))
+
+    async def _check_gap(self, run: Run) -> None:
+        try:
+            _, has_gap = await store.last_event_before_a_gap(self._db, run.run_key)
+            if has_gap:
+                await self.catch_up(run)
+        except Exception:
+            logger.exception("Gap check failed for %s", run.run_id)
 
     async def stop(self) -> None:
         tasks = list(self._catching_up.values())

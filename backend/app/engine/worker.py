@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 5
 CHECK_EVERY = 2.0  # seconds
+MAX_CONCURRENT = 10  # Keep DB pool headroom for /events acks and portal requests
 
 Handler = Callable[[Event], Awaitable[None]]
 
@@ -31,6 +32,7 @@ class Worker:
         self._handlers = handlers
         self._wake = asyncio.Event()
         self._busy: dict[tuple[int, int], asyncio.Task] = {}
+        self._limit = asyncio.Semaphore(MAX_CONCURRENT)
 
     def wake(self) -> None:
         self._wake.set()
@@ -58,9 +60,10 @@ class Worker:
 
     async def _handle(self, event: Event) -> None:
         try:
-            if handler := self._handlers.get(event.kind):
-                await handler(event)
-            await store.mark_handled(self._db, event)
+            async with self._limit:
+                if handler := self._handlers.get(event.kind):
+                    await handler(event)
+                await store.mark_handled(self._db, event)
         except Exception as error:  # One bad event must not stop the others
             logger.warning("Event %s of %s (%s) failed: %s", event.n, event.run_id, event.kind, error)
             message = hide_phones(str(error) or type(error).__name__)

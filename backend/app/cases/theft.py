@@ -1,6 +1,7 @@
 """Works one theft, from the first message until the money is settled and everyone is told."""
 
 import asyncio
+import logging
 from collections.abc import Coroutine
 
 from app.cases import replies
@@ -13,6 +14,7 @@ from app.cases.search import Theft, find_theft
 from app.cases.second_opinion import second_opinion
 from app.cases.suspicion import Verdict
 
+logger = logging.getLogger(__name__)
 WATCH_MINUTES = 30
 
 
@@ -65,7 +67,7 @@ class TheftCase:
                     if account_id not in temporary and self._secured.get(account_id) == loose_amount:
                         continue
                     self._secured[account_id] = loose_amount
-                    self._tasks[f"secure {account_id}"] = asyncio.create_task(freezer.secure(account_id))
+                    self._tasks[f"secure {account_id}"] = asyncio.create_task(self._run_secure(freezer, account_id))
             freezing = any(name.startswith("secure") and not task.done() for name, task in self._tasks.items())
             in_review = any(money.status == "UNDER_REVIEW" for money in await case.held_money())
             may_be_theft = not regrets_own_payment(theft.victim.facts)
@@ -74,6 +76,13 @@ class TheftCase:
                 return picture
             await case.something_new(minutes=LOOK_AGAIN)
             picture = await look(case, theft, advice, notes)
+
+    async def _run_secure(self, freezer: Freezer, account_id: str) -> None:
+        try:
+            await freezer.secure(account_id)
+        except Exception:
+            self._secured.pop(account_id, None)
+            logger.exception("Securing %s failed; will retry on next look", account_id)
 
     def _start(self, name: str, work: Coroutine) -> None:
         """Each account is watched once and secured once at a time."""
