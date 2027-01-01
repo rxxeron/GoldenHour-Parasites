@@ -36,6 +36,14 @@ class Desk:
         ):
             run = await self._running(row["run_key"])
             self._start(CaseFile(self._tools, run, row["case_key"], row["case_id"]), row["kind"])
+        for row in await self._tools.db.fetch(
+            """select distinct on (f.run_key, f.freeze_id) f.run_key, f.freeze_id, c.document
+               from freezes f join runs using (run_key) join rule_changes c on c.run_key = f.run_key and c.bank = f.bank
+               where f.status = 'UNDER_REVIEW' and runs.status = 'RUNNING'
+               order by f.run_key, f.freeze_id, c.changed_at desc"""
+        ):
+            run = await self._running(row["run_key"])
+            self._spawn(confirm_again(self._tools, run, row["freeze_id"], row["document"]), row["freeze_id"])
 
     async def stop(self) -> None:
         for task in self._work:
@@ -61,6 +69,12 @@ class Desk:
     async def on_rule_change(self, event: Event) -> None:
         """Read the new rule, then confirm every freeze that the change put under review."""
         run = await self._running(event.run_key)
+        await self._tools.db.execute(
+            """update freezes set status = 'UNDER_REVIEW'
+               where run_key = $1 and freeze_id = any($2) and status = 'ACTIVE'""",
+            run.run_key,
+            event.payload["freezes_under_review"],
+        )
         await self._tools.rules.change(run.run_key, event.payload)
         for freeze_id in event.payload["freezes_under_review"]:
             self._spawn(confirm_again(self._tools, run, freeze_id, event.payload["document"]["id"]), freeze_id)

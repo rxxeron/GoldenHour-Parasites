@@ -52,8 +52,9 @@ class TheftCase:
                 if account_id in temporary or picture.verdict(account_id) is Verdict.CRIMINAL:
                     self._start(f"secure {account_id}", freezer.secure(account_id))
             freezing = any(name.startswith("secure") and not task.done() for name, task in self._tasks.items())
+            in_review = any(money.status == "UNDER_REVIEW" for money in await case.held_money())
             unsure = any(picture.verdict(account_id) is Verdict.UNSURE for account_id in loose)
-            if not (freezing or unsure) or case.minutes_left < LOOK_AGAIN:
+            if not (freezing or in_review or unsure) or case.minutes_left < LOOK_AGAIN:
                 return picture
             await case.something_new(minutes=LOOK_AGAIN)
             picture = await look(case, theft, advice)
@@ -72,7 +73,7 @@ class TheftCase:
 
     async def _close(self, theft: Theft, picture: Picture, proof: Proof) -> None:
         held = await self._case.held_money()
-        permanent = [money for money in held if money.kind == "PERMANENT"]
+        permanent = [money for money in held if money.kind == "PERMANENT" and money.status == "ACTIVE"]
         saved = min(sum(money.amount for money in permanent), theft.total)
         for_now = min(sum(money.amount for money in held) - saved, theft.total - saved)
         evidence = [*(transfer.ref for transfer in theft.transfers), *picture.trail.holdings]
