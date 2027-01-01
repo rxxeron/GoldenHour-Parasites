@@ -79,8 +79,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.db = db
     app.state.intake = intake
 
+    worker_task = asyncio.create_task(start_worker())
+    app.state.worker_task = worker_task
     background = [
-        asyncio.create_task(start_worker()),
+        worker_task,
         asyncio.create_task(load_docs()),
     ]
     yield
@@ -121,5 +123,15 @@ app.include_router(portal_api)
 
 
 @app.get("/health")
-async def health() -> dict[str, str]:
-    return {"status": "ok"}
+async def health() -> JSONResponse:
+    db = getattr(app.state, "db", None)
+    worker_task = getattr(app.state, "worker_task", None)
+    if worker_task is not None and worker_task.done():
+        return JSONResponse(status_code=503, content={"status": "unhealthy", "detail": "worker stopped"})
+    if db is not None:
+        try:
+            async with asyncio.timeout(2.0):
+                await db.fetchval("select 1")
+        except Exception:
+            return JSONResponse(status_code=503, content={"status": "unhealthy", "detail": "database unavailable"})
+    return JSONResponse(status_code=200, content={"status": "ok"})

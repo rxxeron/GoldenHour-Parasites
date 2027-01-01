@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 
 def _strip_nul(value: Any) -> Any:
@@ -33,6 +33,25 @@ class CityEvent(BaseModel):
     n: int = Field(ge=0, le=2_147_483_647)
     kind: str = Field(min_length=1, max_length=100)
     at: Annotated[str, Field(min_length=1, max_length=100), AfterValidator(_valid_iso_datetime)]
+
+    @model_validator(mode="after")
+    def _validate_kind_fields(self) -> "CityEvent":
+        extra = self.model_extra or {}
+        if self.kind == "RUN_STARTED":
+            for field in ("starts_at", "ends_at"):
+                val = extra.get(field)
+                if not isinstance(val, str):
+                    raise ValueError(f"RUN_STARTED requires ISO timestamp '{field}'")
+                datetime.fromisoformat(val)
+            spm = extra.get("seconds_per_minute")
+            if isinstance(spm, bool) or not isinstance(spm, int) or spm <= 0:
+                raise ValueError("RUN_STARTED requires positive integer 'seconds_per_minute'")
+        elif self.kind == "BANK_JOINED":
+            for field in ("bank", "token"):
+                val = extra.get(field)
+                if not isinstance(val, str) or not val:
+                    raise ValueError(f"BANK_JOINED requires non-empty string '{field}'")
+        return self
 
 
 def from_the_city(request: Request, authorization: Annotated[str, Header()] = "") -> None:

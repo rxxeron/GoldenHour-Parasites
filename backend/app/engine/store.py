@@ -98,6 +98,11 @@ async def _update_run(connection: asyncpg.Connection, run_key: int, payload: dic
 
 async def end_run(db: asyncpg.Pool | asyncpg.Connection, run_key: int) -> None:
     await db.execute("update runs set status = 'ENDED' where run_key = $1", run_key)
+    await db.execute(
+        """update events set handled_at = now(), error = coalesce(error, 'RUN_ENDED')
+           where run_key = $1 and handled_at is null""",
+        run_key,
+    )
 
 
 async def open_runs(db: asyncpg.Pool, city_url: str) -> list[Run]:
@@ -137,7 +142,8 @@ async def last_event_before_a_gap(db: asyncpg.Pool, run_key: int) -> tuple[int, 
 async def waiting_events(db: asyncpg.Pool) -> list[Event]:
     rows = await db.fetch(
         """select run_key, run_id, n, kind, payload, attempts from events join runs using (run_key)
-           where handled_at is null and retry_at <= now() and runs.status <> 'ENDED' order by run_key, n"""
+           where handled_at is null and retry_at <= now() and runs.status <> 'ENDED'
+           order by run_key, n limit 50"""
     )
     return [Event(**row) for row in rows]
 

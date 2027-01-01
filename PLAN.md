@@ -15,16 +15,16 @@
 
 **Stack:** Python and FastAPI, Postgres, React and TypeScript. It runs in containers on one AWS Lightsail server, and a green `main` goes online by itself. See `deploy/README.md`. Records must survive a restart, so nothing important lives only in memory.
 
-## What is left at 11:15
+## What is left before 4:00
 
-**Nika takes over the rest of Part 2 from Maze.** The portal, deployment, linked cases, money map and officer corrections are on `main`.
+**Nika takes over the rest of Part 2 from Maze.** The portal, deployment, linked cases, money map, officer corrections, hardening, and docs are on `main`.
 
-- [ ] **Private logs:** merge #14. On `main`, only the team page hides phone numbers, and the backend's own logs don't yet.
-- [ ] **Other open pull requests:** #24 (changed rules with the real models), #32 (ask about a payment note before freezing) and #33 (more freeze tests).
-- [ ] **One-time code:** nothing sends one yet. Add it, or explain in `docs/decisions.md` why we don't need it.
-- [ ] **README** in the main folder: what this is, how to run it, and where things are.
-- [ ] **Diagrams** in the repo before 4:00. There are none yet.
-- [ ] **Before judging:** set `DEPLOY_PAUSED` to `true`, so that nothing changes the live version after 4:00.
+- [x] **Private logs:** merged #14, added Postgres `log_error_verbosity=terse`, Caddy query redaction, and `events.error` redaction.
+- [x] **Other open pull requests:** #24 (changed rules with the real models), #32 (ask about a payment note before freezing), #33 (more freeze tests), and hardening/resilience PRs (#36–#51).
+- [x] **One-time code:** documented the record-verification trade-off in `docs/decisions.md`.
+- [x] **README** in the main folder (`README.md`).
+- [x] **Diagrams** in the repo (`docs/architecture.md` + embedded overview in `README.md`).
+- [ ] **Before judging (~3:45 PM):** set `DEPLOY_PAUSED` to `true`, disable `goldenhour-update.timer` on the server, switch `CITY_URL`/`CITY_KEY` to the Evaluator, make the repo public, and submit the form.
 
 ## 9:00 to 10:00: together
 
