@@ -3,10 +3,10 @@
 from dataclasses import replace
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import AfterValidator, BaseModel, Field
 
-from app.portal import accounts, banks, cases, corrections, documents, money_map, notices, overview
+from app.portal import accounts, banks, cases, corrections, documents, money_map, network, notices, overview
 from app.portal import admin as admin_metrics
 from app.portal.access import COOKIE, ActiveOfficer, Database, SignedIn, admin
 from app.portal.floods import not_a_flood, refund_sign_in, reject_spray_probe, start_sign_in
@@ -154,6 +154,11 @@ async def list_freezes(officer: ActiveOfficer, db: Database) -> list[cases.Freez
     return await cases.list_freezes(db, officer.bank)
 
 
+@router.get("/network")
+async def get_bank_network(officer: ActiveOfficer, db: Database) -> list[network.RunNetwork]:
+    return await network.network_by_run(db, only_bank=officer.bank)
+
+
 @router.get("/linked-cases")
 async def list_linked_cases(officer: ActiveOfficer, db: Database) -> list[money_map.LinkedCluster]:
     clusters = await money_map.list_linked_clusters(db, officer.bank)
@@ -215,8 +220,11 @@ async def restore_bank(bank: str, db: Database) -> None:
 
 
 @admin_router.get("/activity")
-async def get_activity(db: Database) -> admin_metrics.AdminActivity:
-    return await admin_metrics.get_activity(db)
+async def get_activity(
+    db: Database,
+    run_key: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
+) -> admin_metrics.AdminActivity:
+    return await admin_metrics.get_activity(db, run_key=run_key)
 
 
 @admin_router.get("/failures")
@@ -237,6 +245,16 @@ async def list_money(db: Database) -> list[overview.BankMoney]:
 @admin_router.get("/refusals")
 async def list_refusals(db: Database) -> list[overview.Refusal]:
     return await overview.refusals(db)
+
+
+@admin_router.get("/documents")
+async def list_admin_documents(db: Database) -> list[documents.BankDocument]:
+    return await documents.list_all_documents(db)
+
+
+@admin_router.get("/network")
+async def get_admin_network(db: Database) -> list[network.RunNetwork]:
+    return await network.network_by_run(db)
 
 
 router.include_router(admin_router)  # Last, because it copies the routes that exist by now

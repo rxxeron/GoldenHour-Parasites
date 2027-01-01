@@ -659,3 +659,133 @@ async def test_the_cookie_is_hidden_from_scripts_and_https_only_online(app):
     online = await browser(app).post("/api/sign-in", json=ADMIN, headers={"X-Forwarded-Proto": "https"})
     assert "HttpOnly" in local.headers["set-cookie"] and "Secure" not in local.headers["set-cookie"]
     assert "HttpOnly" in online.headers["set-cookie"] and "Secure" in online.headers["set-cookie"]
+
+
+async def test_network_shows_bank_connections_and_scopes_corridors_by_bank(app, db):
+    admin = await sign_in(app, ADMIN)
+    bcb = await approved_officer(app, bank="BCB", email="officer@bcb.test")
+    sky = await approved_officer(app, bank="SKY", email="officer@sky.test")
+
+    run_key = await db.fetchval(
+        "insert into runs (city_url, run_id, status) values ('http://city', 'R-NET', 'RUNNING') returning run_key"
+    )
+    await db.execute(
+        """insert into events (run_key, n, kind, at, payload, handled_at)
+           values
+               ($1, 1, 'BANK_JOINED', '2027-01-01T10:00:00Z', '{"bank": "BCB", "token": "t1"}', now()),
+               ($1, 2, 'BANK_JOINED', '2027-01-01T10:00:00Z', '{"bank": "NEON", "token": "t2"}', now()),
+               ($1, 3, 'BANK_JOINED', '2027-01-01T10:00:00Z', '{"bank": "DOEL", "token": "t3"}', null)""",
+        run_key,
+    )
+    c1 = await db.fetchval(
+        """insert into cases (run_key, case_id, bank, customer_id, kind, stolen_amount, opened_at)
+           values ($1, 'K-1', 'BCB', 'U1', 'THEFT', 35000, '2027-01-01T10:01:00Z') returning case_key""",
+        run_key,
+    )
+    c2 = await db.fetchval(
+        """insert into cases (run_key, case_id, bank, customer_id, kind, stolen_amount, opened_at)
+           values ($1, 'K-2', 'NEON', 'U2', 'THEFT', 20000, '2027-01-01T10:02:00Z') returning case_key""",
+        run_key,
+    )
+    await db.execute(
+        """insert into freezes (run_key, freeze_id, case_key, bank, account_id, amount, kind, status, basis,
+                                since, renewed_at)
+           values
+               ($1, 'F-1', $2, 'NEON', 'NB-1', 35000, 'PERMANENT', 'ACTIVE', 'NB-M03',
+                '2027-01-01T10:03:00Z', '2027-01-01T10:03:00Z'),
+               ($1, 'F-2', $3, 'DOEL', 'DW-1', 20000, 'PERMANENT', 'ACTIVE', 'DW-C11',
+                '2027-01-01T10:04:00Z', '2027-01-01T10:04:00Z')""",
+        run_key,
+        c1,
+        c2,
+    )
+
+    [admin_run] = (await admin.get("/api/admin/network")).json()
+    by_bank = {b["bank"]: b for b in admin_run["banks"]}
+    assert by_bank["BCB"]["connected"] is True
+    assert by_bank["NEON"]["connected"] is True
+    assert by_bank["DOEL"]["connected"] is False and by_bank["DOEL"]["joining"] is True
+    assert by_bank["SKY"]["connected"] is False and by_bank["SKY"]["joining"] is False
+    assert {(link["from_bank"], link["to_bank"]) for link in admin_run["links"]} == {("BCB", "NEON"), ("NEON", "DOEL")}
+
+    # BCB sees only the corridor involving BCB; SKY sees no corridors involving other banks.
+    [bcb_run] = (await bcb.get("/api/network")).json()
+    assert [(link["from_bank"], link["to_bank"], link["frozen_amount"]) for link in bcb_run["links"]] == [
+        ("BCB", "NEON", 35000)
+    ]
+    [sky_run] = (await sky.get("/api/network")).json()
+    assert sky_run["links"] == []
+
+
+async def test_case_files_ai_calls_and_admin_documents(app, db):
+    admin = await sign_in(app, ADMIN)
+    bcb = await approved_officer(app, bank="BCB", email="officer@bcb.test")
+    neon = await approved_officer(app, bank="NEON", email="officer@neon.test")
+
+    await db.execute(
+        """insert into documents (run_key, document_id, issuer, title, issued, effective, replaces, body)
+           values
+               (null, 'BC-M04', 'BCB', 'BCB Manual', '2026-02-01', '2026-03-01', null, 'BCB body'),
+               (null, 'NB-M03', 'NEON', 'Neon Manual', '2026-02-01', '2026-03-01', null, 'Neon body')"""
+    )
+    assert {d["document_id"] for d in (await admin.get("/api/admin/documents")).json()} == {"BC-M04", "NB-M03"}
+
+    run_key = await db.fetchval("insert into runs (city_url, run_id) values ('http://city', 'R-DOC') returning run_key")
+    case_key = await db.fetchval(
+        """insert into cases (run_key, case_id, bank, customer_id, kind, stolen_amount, opened_at)
+           values ($1, 'K-9', 'BCB', 'U1', 'THEFT', 50000, '2027-01-01T10:00:00Z') returning case_key""",
+        run_key,
+    )
+    await db.execute(
+        """insert into messages (
+               run_key, message_id, case_key, at, bank, customer_id, customer_name, accounts, body, files
+           )
+           values ($1, 'M-1', $2, '2027-01-01T10:00:00Z', 'BCB', 'U1', 'Rahima', array['BC-1'], 'Help',
+                   '[{"id": "F-1", "name": "receipt.pdf", "content_type": "application/pdf"}]'::jsonb)""",
+        run_key,
+        case_key,
+    )
+    await db.execute(
+        """insert into freezes (run_key, freeze_id, case_key, bank, account_id, amount, kind, status, basis,
+                                since, renewed_at)
+           values ($1, 'F-9', $2, 'NEON', 'NB-9', 50000, 'PERMANENT', 'ACTIVE', 'NB-M03',
+                   '2027-01-01T10:02:00Z', '2027-01-01T10:02:00Z')""",
+        run_key,
+        case_key,
+    )
+    await db.execute(
+        """insert into llm_calls (
+               run_key, case_key, task, model, input_tokens, cached_tokens, output_tokens, cost_usd, took_ms
+           )
+           values ($1, $2, 'READ_MESSAGE', 'gemini-3.5-flash-lite', 100, 0, 50, 0.0005, 900)""",
+        run_key,
+        case_key,
+    )
+
+    bcb_detail = (await bcb.get(f"/api/cases/{case_key}")).json()
+    assert [f["name"] for f in bcb_detail["files"]] == ["receipt.pdf"]
+    assert [c["task"] for c in bcb_detail["ai_calls"]] == ["READ_MESSAGE"]
+
+    # Freeze bank sees AI calls for auditability, but never the home customer's uploaded files.
+    neon_detail = (await neon.get(f"/api/cases/{case_key}")).json()
+    assert neon_detail["files"] == []
+    assert [c["task"] for c in neon_detail["ai_calls"]] == ["READ_MESSAGE"]
+
+    activity = (await admin.get("/api/admin/activity")).json()
+    assert [c["task"] for c in activity["recent_ai_calls"]] == ["READ_MESSAGE"]
+    assert [c["case_id"] for c in activity["recent_cases"]] == ["K-9"]
+    assert [f["name"] for f in activity["recent_cases"][0]["files"]] == ["receipt.pdf"]
+
+    # Repeated R-1 runs stay isolated when queried by run_key.
+    old_r1 = await db.fetchval("insert into runs (city_url, run_id) values ('http://city', 'R-1') returning run_key")
+    new_r1 = await db.fetchval("insert into runs (city_url, run_id) values ('http://city', 'R-1') returning run_key")
+    await db.execute(
+        """insert into steps (run_key, at, kind, summary)
+           values ($1, '2027-01-01T10:00:00Z', 'REPLY', 'Old R-1 step'),
+                  ($2, '2027-01-01T11:00:00Z', 'REPLY', 'New R-1 step')""",
+        old_r1,
+        new_r1,
+    )
+    scoped = (await admin.get(f"/api/admin/activity?run_key={new_r1}")).json()
+    assert [s["summary"] for s in scoped["recent_steps"]] == ["New R-1 step"]
+    assert scoped["recent_steps"][0]["run_key"] == new_r1

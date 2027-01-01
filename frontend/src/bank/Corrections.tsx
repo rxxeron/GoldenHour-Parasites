@@ -28,10 +28,19 @@ export function Corrections() {
                 {item.used_in.length > 0 && (
                   <p>
                     Counted in {count(item.used_in.length, "later case")}:{" "}
-                    {item.used_in.map((caseKey, index) => (
-                      <span key={caseKey}>
+                    {(item.used_in_cases && item.used_in_cases.length > 0
+                      ? item.used_in_cases
+                      : item.used_in.map((caseKey, index) => ({
+                          case_key: caseKey,
+                          case_id: `Case #${index + 1}`,
+                          run_id: "",
+                        }))
+                    ).map((used, index) => (
+                      <span key={used.case_key}>
                         {index > 0 && ", "}
-                        <a href={`#/cases/${caseKey}`}>open {item.used_in.length > 1 ? index + 1 : "it"}</a>
+                        <a href={`#/cases/${used.case_key}`}>
+                          {used.run_id ? `${used.case_id} (${used.run_id})` : used.case_id}
+                        </a>
                       </span>
                     ))}
                   </p>

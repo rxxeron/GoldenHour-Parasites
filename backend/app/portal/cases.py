@@ -5,6 +5,7 @@ For a cross-bank freeze, the receiving bank sees its own freezes and the investi
 the home bank's customer, what they wrote, our replies or the bank report. Nobody sees another bank's account ids.
 """
 
+import json
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -53,6 +54,7 @@ class Freeze:
     freeze_id: str
     case_key: int
     case_id: str
+    run_key: int
     run_id: str
     case_bank: str
     bank: str
@@ -71,6 +73,13 @@ class Lesson:
     case_id: str
     run_id: str
     why: str
+
+
+@dataclass(frozen=True)
+class CaseFile:
+    id: str
+    name: str
+    content_type: str
 
 
 @dataclass(frozen=True)
@@ -104,6 +113,7 @@ class Step:
 @dataclass(frozen=True)
 class CaseDetail:
     case_key: int
+    run_key: int
     run_id: str
     case_id: str
     bank: str
@@ -121,6 +131,7 @@ class CaseDetail:
     freezes: list[Freeze]
     steps: list[Step]
     ai_calls: list[AiCall]
+    files: list[CaseFile]
     customer_name: str | None
     customer_wrote: str | None
     money: Money | None
@@ -173,7 +184,7 @@ def _money(row: asyncpg.Record) -> Money:
 async def list_freezes(db: asyncpg.Pool, bank: str) -> list[Freeze]:
     """Only freezes at this bank. Active and temporary freezes come first."""
     rows = await db.fetch(
-        """select f.freeze_id, f.case_key, c.case_id, r.run_id, c.bank as case_bank,
+        """select f.freeze_id, f.case_key, c.case_id, f.run_key, r.run_id, c.bank as case_bank,
                   f.bank, f.account_id, f.amount, f.kind, f.status, f.basis, f.since, f.renewed_at
            from freezes f
            join cases c on c.case_key = f.case_key
@@ -190,7 +201,7 @@ async def list_freezes(db: asyncpg.Pool, bank: str) -> list[Freeze]:
 async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | None:
     """None when the case doesn't exist or doesn't involve this bank."""
     row = await db.fetchrow(
-        """select c.case_key, r.run_id, c.case_id, c.bank, c.kind, c.urgent, c.unsure,
+        """select c.case_key, c.run_key, r.run_id, c.case_id, c.bank, c.kind, c.urgent, c.unsure,
                   c.stolen_amount, c.outcome, c.opened_at, c.closed_at,
                   c.customer_id, c.message_to_caller, c.report_to_bank
            from cases c
@@ -206,7 +217,7 @@ async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | N
         return None
 
     freeze_rows = await db.fetch(
-        """select f.freeze_id, f.case_key, c.case_id, r.run_id, c.bank as case_bank,
+        """select f.freeze_id, f.case_key, c.case_id, f.run_key, r.run_id, c.bank as case_bank,
                   f.bank, f.account_id, f.amount, f.kind, f.status, f.basis, f.since, f.renewed_at
            from freezes f
            join cases c on c.case_key = f.case_key
@@ -240,6 +251,11 @@ async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | N
            where m.case_key = $1 and m.customer_id = c.customer_id order by m.at limit 1""",
         case_key,
     )
+    file_rows = await db.fetch(
+        "select files from messages where case_key = $1 and files <> '[]'::jsonb order by at, message_id",
+        case_key,
+    )
+    case_files = _parse_files(file_rows) if is_home else []
     money = await db.fetchrow("select * from case_money where case_key = $1", case_key)
     cost = await db.fetchrow(
         "select coalesce(sum(cost_usd), 0)::float8 as usd, count(*) as calls from llm_calls where case_key = $1",
@@ -250,6 +266,7 @@ async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | N
     linked = await linked_cases_for(db, case_key, bank)
     return CaseDetail(
         case_key=row["case_key"],
+        run_key=row["run_key"],
         run_id=row["run_id"],
         case_id=row["case_id"],
         bank=row["bank"],
@@ -276,6 +293,7 @@ async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | N
             for step in step_rows
         ],
         ai_calls=[AiCall(**row) for row in ai_rows],
+        files=case_files,
         customer_name=caller["customer_name"] if caller and is_home else None,
         customer_wrote=caller["body"] if caller and is_home else None,
         money=_money(money) if money and is_home else None,
@@ -284,6 +302,27 @@ async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | N
         llm_cost_usd=cost["usd"],
         llm_calls=cost["calls"],
     )
+
+
+def _parse_files(rows: list[asyncpg.Record]) -> list[CaseFile]:
+    seen: set[str] = set()
+    found: list[CaseFile] = []
+    for row in rows:
+        raw = row["files"]
+        items = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            file_id = str(item.get("id") or "")
+            name = str(item.get("name") or file_id or "Attachment")
+            key = file_id or name
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(CaseFile(id=file_id or name, name=name, content_type=str(item.get("content_type") or "")))
+    return found
 
 
 async def _lessons(db: asyncpg.Pool, bank: str, correction_keys: list[int | None]) -> dict[int, Lesson]:

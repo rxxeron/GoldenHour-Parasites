@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { CaseSummary, Freeze } from "../api";
+import type { CaseSummary, Freeze, Me, RunNetwork } from "../api";
+import { BankNetwork } from "../BankNetwork";
 import { Chip } from "../Chip";
 import { ListNote } from "../ListNote";
 import { LiveBadge } from "../LiveBadge";
@@ -15,11 +16,13 @@ const isHeld = (freeze: Freeze) => freeze.status === "ACTIVE" || freeze.status =
 export function Cases() {
   const cases = useLoaded<CaseSummary[]>("/cases", LIVE);
   const freezes = useLoaded<Freeze[]>("/freezes", LIVE);
+  const network = useLoaded<RunNetwork[]>("/network", LIVE);
+  const me = useLoaded<Me>("/me");
   const names = useBankNames();
   const [filter, setFilter] = useState<CaseFilter>("all");
   const [query, setQuery] = useState("");
 
-  const { rows, picker, selectedRunId } = useRun(cases.data);
+  const { rows, picker, selectedRunId, selectedRunKey } = useRun(cases.data);
   const open = rows.filter((item) => !item.closed_at);
   const closed = rows.filter((item) => Boolean(item.closed_at));
   const needsEyes = (item: CaseSummary) => item.urgent || Boolean(item.unsure);
@@ -28,7 +31,9 @@ export function Cases() {
 
   const totalMoney = addUp(rows.flatMap((item) => item.money ?? []));
 
-  const runFreezes = (freezes.data ?? []).filter((freeze) => !selectedRunId || freeze.run_id === selectedRunId);
+  const runFreezes = (freezes.data ?? []).filter(
+    (freeze) => selectedRunKey === undefined || freeze.run_key === selectedRunKey,
+  );
   const heldFreezes = runFreezes.filter(isHeld);
   const heldAmount = heldFreezes.reduce((sum, freeze) => sum + freeze.amount, 0);
   const tempFreezes = heldFreezes.filter((freeze) => freeze.kind === "TEMPORARY");
@@ -62,14 +67,18 @@ export function Cases() {
   const isFiltered = filter !== "all" || normalizedQuery.length > 0;
 
   function refreshAll() {
-    void Promise.all([cases.reload(), freezes.reload()]);
+    void Promise.all([cases.reload(), freezes.reload(), network.reload()]);
   }
 
   return (
     <>
       <div className="toolbar">
         <div className="line">{picker}</div>
-        <LiveBadge updatedAt={cases.updatedAt} onRefresh={refreshAll} />
+        <LiveBadge
+          updatedAt={cases.updatedAt}
+          error={(cases.error ?? freezes.error ?? network.error)?.message}
+          onRefresh={refreshAll}
+        />
       </div>
 
       <ListNote list={cases} empty="Your bank has no cases yet." />
@@ -130,6 +139,8 @@ export function Cases() {
             <MoneyHeadline money={totalMoney} />
             <p className="soft">Counts your own customers' stolen money across every bank it reached.</p>
           </section>
+
+          <BankNetwork networks={network.data} selectedRunKey={selectedRunKey} ownBank={me.data?.bank} />
 
           <section className="filter-bar" aria-label="Filter cases">
             <input

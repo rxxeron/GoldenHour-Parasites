@@ -24,6 +24,13 @@ class StepCorrection:
 
 
 @dataclass(frozen=True)
+class UsedCase:
+    case_key: int
+    case_id: str
+    run_id: str
+
+
+@dataclass(frozen=True)
 class CorrectionSummary:
     correction_key: int
     case_key: int
@@ -36,6 +43,7 @@ class CorrectionSummary:
     why: str
     written_at: datetime
     used_in: list[int]  # Cases where it counted, and that this bank may open
+    used_in_cases: list[UsedCase]
 
 
 async def corrections_for_case(db: asyncpg.Pool, case_key: int, bank: str) -> dict[int, list[StepCorrection]]:
@@ -118,4 +126,17 @@ async def list_corrections(db: asyncpg.Pool, bank: str) -> list[CorrectionSummar
            order by oc.written_at desc, oc.correction_key desc""",
         bank,
     )
-    return [CorrectionSummary(**row) for row in rows]
+    used_keys = sorted({ck for row in rows for ck in row["used_in"]})
+    used_map: dict[int, UsedCase] = {}
+    if used_keys:
+        used_rows = await db.fetch(
+            """select c.case_key, c.case_id, r.run_id
+               from cases c join runs r on r.run_key = c.run_key
+               where c.case_key = any($1::bigint[])""",
+            used_keys,
+        )
+        used_map = {urow["case_key"]: UsedCase(**urow) for urow in used_rows}
+    return [
+        CorrectionSummary(**row, used_in_cases=[used_map[ck] for ck in row["used_in"] if ck in used_map])
+        for row in rows
+    ]

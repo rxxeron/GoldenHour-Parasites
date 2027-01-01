@@ -1,5 +1,13 @@
-import type { CaseDetail } from "../api";
-import { asCaseStep, CasePipelineRibbon, FlowTimeline, ResponsibilityStrip } from "../DecisionFlow";
+import { useState } from "react";
+import type { BankDocument, CaseDetail } from "../api";
+import {
+  asCaseStep,
+  CasePipelineRibbon,
+  FlowTimeline,
+  ResponsibilityStrip,
+  SupportingDocsPanel,
+} from "../DecisionFlow";
+import { DocumentModal, findDocument } from "../DocumentModal";
 import { LiveBadge } from "../LiveBadge";
 import { MoneyBar } from "../MoneyBar";
 import { MoneyMap } from "../MoneyMap";
@@ -11,6 +19,8 @@ import { StepBody } from "./StepRow";
 
 export function CasePage({ caseKey }: { caseKey: string }) {
   const { data: item, error, updatedAt, reload } = useLoaded<CaseDetail>(`/cases/${caseKey}`, LIVE);
+  const docs = useLoaded<BankDocument[]>("/documents");
+  const [openDocId, setOpenDocId] = useState<string | null>(null);
   const names = useBankNames();
 
   return (
@@ -18,7 +28,7 @@ export function CasePage({ caseKey }: { caseKey: string }) {
       <header className="stack tight">
         <div className="toolbar">
           <a href="#/cases">← All cases</a>
-          <LiveBadge updatedAt={updatedAt} onRefresh={() => void reload()} />
+          <LiveBadge updatedAt={updatedAt} error={error?.message} onRefresh={() => void reload()} />
         </div>
         {error && (
           <p className="problem" role="alert">
@@ -65,24 +75,58 @@ export function CasePage({ caseKey }: { caseKey: string }) {
                 <ResponsibilityStrip />
               </div>
               <CasePipelineRibbon steps={item.steps} aiCalls={item.ai_calls} />
+              <SupportingDocsPanel
+                steps={item.steps}
+                aiCalls={item.ai_calls}
+                files={item.files}
+                freezeBases={item.freezes.map((f) => f.basis)}
+                documents={docs.data ?? []}
+                runKey={item.run_key}
+                onOpenDoc={setOpenDocId}
+              />
               <FlowTimeline
                 steps={item.steps}
                 aiCalls={item.ai_calls}
+                documents={docs.data ?? []}
+                runKey={item.run_key}
+                mergeAiIntoSteps={true}
                 defaultNewestFirst={false}
+                onOpenDoc={setOpenDocId}
                 renderStepBody={(step) => (
-                  <StepBody step={asCaseStep(step)} caseKey={item.case_key} onCorrected={reload} />
+                  <StepBody
+                    step={asCaseStep(step)}
+                    caseKey={item.case_key}
+                    onCorrected={reload}
+                    documents={docs.data ?? []}
+                    runKey={item.run_key}
+                    onOpenDoc={setOpenDocId}
+                  />
                 )}
               />
             </section>
-            <Side item={item} />
+            <Side item={item} documents={docs.data ?? []} onOpenDoc={setOpenDocId} />
           </div>
+          <DocumentModal
+            documentId={openDocId}
+            runKey={item.run_key}
+            documents={docs.data ?? []}
+            onClose={() => setOpenDocId(null)}
+          />
         </>
       )}
     </>
   );
 }
 
-function Side({ item }: { item: CaseDetail }) {
+function Side({
+  item,
+  documents,
+  onOpenDoc,
+}: {
+  item: CaseDetail;
+  documents: BankDocument[];
+  onOpenDoc: (documentId: string) => void;
+}) {
   const names = useBankNames();
   const doubts = [...new Set([item.unsure, ...item.steps.map((step) => step.unsure)])].filter((doubt) => doubt !== null);
   return (
@@ -127,7 +171,14 @@ function Side({ item }: { item: CaseDetail }) {
           <h3>Frozen in your accounts</h3>
           {item.freezes.map((freeze) => (
             <p key={freeze.freeze_id}>
-              <strong>{taka(freeze.amount)}</strong> in {freeze.account_id}, allowed by {freeze.basis}
+              <strong>{taka(freeze.amount)}</strong> in {freeze.account_id}, allowed by{" "}
+              {findDocument(documents, freeze.basis, item.run_key) ? (
+                <button type="button" className="rule-chip-btn" onClick={() => onOpenDoc(freeze.basis)}>
+                  {freeze.basis}
+                </button>
+              ) : (
+                <span className="reference">{freeze.basis}</span>
+              )}
             </p>
           ))}
         </section>
