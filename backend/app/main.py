@@ -19,6 +19,7 @@ from app.engine.store import Event
 from app.engine.worker import Worker
 from app.llm.advisor import Advisor
 from app.llm.client import open_llm
+from app.log_privacy import keep_logs_private
 from app.portal.api import router as portal_api
 from app.portal.setup import prepare_portal
 from app.rules.documents import load_library
@@ -27,6 +28,7 @@ from app.settings import load_settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
+keep_logs_private()
 
 
 @asynccontextmanager

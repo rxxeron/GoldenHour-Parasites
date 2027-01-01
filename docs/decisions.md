@@ -110,6 +110,14 @@ Neon's circular says that a temporary freeze lasts 30 minutes. In our test the c
 
 **Why:** We can still show what an old answer was based on. Notices have their own table, apart from the rules for freezing, so a notice can't allow a freeze.
 
+## Phone numbers are hidden where a log line is written
+
+**Chosen:** One filter changes every finished line just before it is written, including error tracebacks and the web server's own lines. It knows +880, dashes, spaces, Bangla digits and invisible characters.
+
+**Rejected:** Leaving numbers out in each place that logs. An error can quote a whole database row, and one forgotten place is enough to leak.
+
+**Limit:** It hides mobile numbers, and any number that starts with the country code. A landline without the code stays visible. It covers our backend, not the database's own log.
+
 ## What each bank sees in a cross-bank case
 
 **Chosen:** A bank sees a case when its own customer opened it (`HOME`) or when we froze an account at that bank (`FREEZE_BANK`). Each bank sees only its own freezes and never another bank's account IDs. A `FREEZE_BANK` sees the case's investigation steps and rule basis, but not the home bank's customer ID, caller reply or bank report. An unrelated bank gets 404. The server also replaces other banks' account ids inside the text of each step, and leaves out what the victim wrote and what we answered when a `FREEZE_BANK` reads it.
