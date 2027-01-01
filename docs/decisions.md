@@ -20,6 +20,18 @@ What we chose, what we rejected, and where the design stops. Each part owner add
 
 **Limit:** The weights come from the banks' documents and twelve practice cases. We have no large set of past cases to tune them on.
 
+## Officers teach us with one sign, not with an order
+
+**Chosen:** When an officer corrects our check of an account, they say whether its owner is honest or a criminal. A later account of the same type that shares two thirds of the signs then gets one more sign: two points towards honest, or one towards criminal. The check shows which correction counted.
+
+**Why:** The same pattern can fool us twice, and an officer knows things that no record shows. But one person can be wrong too, so a correction moves a close case and never beats strong evidence. A wrong freeze harms an innocent person, so "honest" weighs more.
+
+**Limits we set:** Only the bank that the case or the account belongs to has a say. A correction counts in cases that begin after it, so a restart can't change a decision. When corrections disagree, none counts. The officer's own words are shown to their bank, and never read by a model. Corrections don't count when somebody asks us to release frozen money, because a thief would gain from that.
+
+**Rejected:** Giving the officers' texts to a model as instructions, because nobody could foresee what they change. Learning new weights, because a handful of corrections is too little to learn from.
+
+**Limit:** A mule that looks like a corrected account gains two points too. We then ask and watch instead of freezing.
+
 ## Accounts from one attack are judged together
 
 **Chosen:** When an attack empties a wallet into three accounts in two minutes, one clear mule makes the other two more suspicious.

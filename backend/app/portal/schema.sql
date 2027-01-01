@@ -58,6 +58,8 @@ create table if not exists officer_corrections (
     why            text not null,
     written_at     timestamptz not null default now()
 );
+-- What the account's owner really was. Empty when the corrected step wasn't a check of an account.
+alter table officer_corrections add column if not exists should_be text check (should_be in ('HONEST', 'CRIMINAL'));
 create index if not exists officer_corrections_by_step on officer_corrections (step_key);
 
 -- Where the stolen money of each theft stands now. Cases that turned out to be no theft, or a repeat, are left out.

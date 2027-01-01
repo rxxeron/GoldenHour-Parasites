@@ -67,6 +67,9 @@ create table if not exists steps (
     evidence    text[] not null default '{}',
     unsure      text
 );
+-- For a checked account: its type and signs, to find similar accounts later, and the officer's correction that counted.
+alter table steps add column if not exists pattern text[] not null default '{}';
+alter table steps add column if not exists correction_key bigint;
 create index if not exists steps_by_case on steps (case_key, step_key);
 
 -- The same step is written once, even when a case starts again after a restart.
