@@ -26,6 +26,7 @@ class Rule(BaseModel):
 
 
 class FreezeRule(Rule):
+    amended_by: str | None = None  # A circular that adds to this rule and keeps its document as the basis
     temporary: bool = False
     lasts_minutes: int | None = None  # How long a temporary freeze holds
     most_per_request: int | None = None
@@ -34,6 +35,11 @@ class FreezeRule(Rule):
     police_report_above: int | None = None  # For a temporary freeze, this applies when confirming it
     night_desk_opens: time | None = None  # From this time, a request must use the NIGHT channel
     night_desk_closes: time | None = None
+
+    @property
+    def sources(self) -> set[str]:
+        """The documents this rule rests on."""
+        return {self.document, self.amended_by} - {None}
 
     def evidence_for(self, amount: int) -> frozenset[Evidence]:
         """What the first request needs."""
@@ -55,7 +61,11 @@ class FreezeRule(Rule):
         if self.night_desk_opens is None or self.night_desk_closes is None:
             return None
         now = moment.time()
-        return "NIGHT" if now >= self.night_desk_opens or now < self.night_desk_closes else None
+        if self.night_desk_opens < self.night_desk_closes:
+            is_open = self.night_desk_opens <= now < self.night_desk_closes
+        else:  # It stays open past midnight
+            is_open = now >= self.night_desk_opens or now < self.night_desk_closes
+        return "NIGHT" if is_open else None
 
     def _needs_police_report(self, amount: int) -> bool:
         return self.police_report_above is not None and amount > self.police_report_above

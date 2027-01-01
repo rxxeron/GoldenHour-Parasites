@@ -25,6 +25,8 @@ You need Docker and [uv](https://docs.astral.sh/uv/).
 
 Tests: `uv run pytest`. They use their own database on the same server.
 
+`GEMINI_API_KEY` in `.env` is Google's key for the LLM. `uv run python -m app.llm.check scan.pdf` tries it with real calls, which cost a few cents.
+
 ## Where things are
 
 | Path | What it does |
@@ -34,5 +36,7 @@ Tests: `uv run pytest`. They use their own database on the same server.
 | `app/engine/worker.py` | Handles saved events, and tries failed ones again |
 | `app/engine/city.py` | Requests to the city |
 | `app/cases` | What we do with a message |
+| `app/rules` | The bank rules, changes to them during a run, and the documents behind them |
+| `app/llm` | Every LLM call with its cost, and reading messages and PDFs |
 | `app/records.py` | Saves what we did and why |
 | `app/db/schema.sql` | The shared tables |

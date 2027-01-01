@@ -8,6 +8,7 @@ import httpx
 
 REQUESTS_PER_SECOND = 9  # The city allows 10 for each run
 TRIES = 4
+NO_RUN = ""  # For the bank documents, which have a limit of their own
 NOT_DONE = {429, 500, 503}  # The city did nothing, so the same request can be sent again
 
 
@@ -48,6 +49,15 @@ class City:
 
     async def transfers_of(self, run_id: str, account_id: str) -> list[dict]:
         return (await self._send(run_id, "GET", f"/runs/{run_id}/accounts/{account_id}/transfers"))["transfers"]
+
+    async def documents(self) -> list[dict]:
+        """Every bank document in the library. It comes in pages."""
+        documents, path = [], "/documents?limit=50"
+        while path:
+            page = await self._send(NO_RUN, "GET", path)
+            documents += page["documents"]
+            path = (page["next"] or "").removeprefix("/v1")
+        return documents
 
     async def download(self, run_id: str, url: str) -> bytes:
         """A PDF, from the `url` that the city gave with it."""
