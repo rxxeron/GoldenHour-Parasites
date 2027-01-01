@@ -1,5 +1,5 @@
 import { type SyntheticEvent, useState } from "react";
-import { ApiError, post, type Step } from "../api";
+import { ApiError, post, type ShouldBe, type Step } from "../api";
 import { Chip } from "../Chip";
 import { capital, clock, plain, type Tone, useBankNames } from "../words";
 
@@ -17,6 +17,14 @@ interface StepRowProps {
   caseKey: number;
   step: Step;
   onCorrected: () => Promise<void>;
+}
+
+const OWNERS: Record<ShouldBe, string> = { HONEST: "an honest person", CRIMINAL: "a criminal" };
+
+/** What the officer can say about a checked account: anything but what we said ourselves. */
+function otherVerdicts(step: Step): ShouldBe[] {
+  if (!step.can_teach) return [];
+  return (["HONEST", "CRIMINAL"] as const).filter((verdict) => !step.result?.startsWith(verdict));
 }
 
 /** One thing we did, with its time, result, reason, documents, evidence and doubt. */
@@ -44,10 +52,22 @@ export function StepRow({ caseKey, step, onCorrected }: StepRowProps) {
         <References name="Bank rule" items={step.documents} />
         <References name="Evidence" items={step.evidence} />
         {step.unsure && <p className="doubt">Unsure: {plain(step.unsure, names)}</p>}
+        {step.learned_from && (
+          <div className="panel blue">
+            <strong>
+              We used your bank's correction from{" "}
+              <a href={`#/cases/${step.learned_from.case_key}`}>
+                {step.learned_from.case_id} in run {step.learned_from.run_id}
+              </a>
+            </strong>
+            <p>{step.learned_from.why}</p>
+          </div>
+        )}
         {step.corrections.map((correction) => (
           <div key={correction.correction_key} className="panel blue">
             <strong>{correction.written_by} marked this as wrong</strong>
             <p>{correction.why}</p>
+            {correction.should_be && <p>The owner is {OWNERS[correction.should_be]}.</p>}
           </div>
         ))}
         {isCorrecting ? (
@@ -88,13 +108,17 @@ interface CorrectionFormProps {
 function CorrectionForm({ caseKey, step, onSaved, onClose }: CorrectionFormProps) {
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const verdicts = otherVerdicts(step);
 
   async function save(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    const why = new FormData(event.currentTarget).get("why");
+    const form = new FormData(event.currentTarget);
     setBusy(true);
     try {
-      await post(`/cases/${caseKey}/steps/${step.step_key}/corrections`, { why });
+      await post(`/cases/${caseKey}/steps/${step.step_key}/corrections`, {
+        why: form.get("why"),
+        should_be: form.get("should_be"),
+      });
       await onSaved();
       onClose();
     } catch (error) {
@@ -111,6 +135,22 @@ function CorrectionForm({ caseKey, step, onSaved, onClose }: CorrectionFormProps
         Your reason
         <textarea name="why" rows={3} required maxLength={2000} autoFocus />
       </label>
+      {verdicts.length > 0 ? (
+        <fieldset>
+          <legend>Who really owns this account?</legend>
+          {verdicts.map((verdict) => (
+            <label key={verdict} className="choice">
+              <input type="radio" name="should_be" value={verdict} required defaultChecked={verdicts.length === 1} />
+              {OWNERS[verdict].charAt(0).toUpperCase() + OWNERS[verdict].slice(1)}
+            </label>
+          ))}
+          <p className="soft">It counts as one sign when a later case has a similar account.</p>
+        </fieldset>
+      ) : (
+        <p className="soft">
+          We save this for your bank. To change later decisions, correct the step that checked the account.
+        </p>
+      )}
       {problem && (
         <p className="problem" role="alert">
           {problem}

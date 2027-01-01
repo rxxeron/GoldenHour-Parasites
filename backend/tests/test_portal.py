@@ -590,6 +590,31 @@ async def test_admin_sees_cross_bank_activity_failures_and_llm_costs(app, db):
     assert [m["model"] for m in costs["by_model"]] == ["gemini-4-neon", "gemini-helium"]
 
 
+async def test_a_bank_sees_where_its_own_correction_counted(app, db):
+    case_key = await theft_across_three_banks(db)
+    bcb = await approved_officer(app, bank="BCB", email="officer@bcb.test")
+    neon = await approved_officer(app, bank="NEON", email="officer@neon.test")
+    add = """insert into steps (run_key, case_key, at, kind, summary, pattern, correction_key)
+             select run_key, case_key, now(), 'ASSESS', $2, '{TYPE_PERSONAL,NEW_PAYER}', $3 from cases
+             where case_key = $1 returning step_key"""
+    first = await db.fetchval(add, case_key, "First check", None)
+    path = f"/api/cases/{case_key}/steps/{first}/corrections"
+    assert (await bcb.post(path, json={"why": "A shop", "should_be": "MAYBE"})).status_code == 422
+    saved = (await bcb.post(path, json={"why": "A shop", "should_be": "HONEST"})).json()
+    assert saved["should_be"] == "HONEST"
+    await db.fetchval(add, case_key, "Later check", saved["correction_key"])
+
+    async def checks(officer) -> list[dict]:
+        steps = (await officer.get(f"/api/cases/{case_key}")).json()["steps"]
+        return [step for step in steps if step["kind"] == "ASSESS"]
+
+    assert all(step["can_teach"] for step in await checks(bcb))
+    assert [(step["learned_from"] or {}).get("why") for step in await checks(bcb)] == [None, "A shop"]
+    assert [step["learned_from"] for step in await checks(neon)] == [None, None]
+    [listed] = (await bcb.get("/api/corrections")).json()
+    assert listed["used_in"] == [case_key]
+
+
 async def test_nobody_can_sign_up_as_an_admin_or_as_approved(app, db):
     assert (await sign_up(app, role="ADMIN", approved_at="2027-01-01")).status_code == 201
     officer = await db.fetchrow("select role, approved_at from portal_users where email = $1", OFFICER["email"])

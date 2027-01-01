@@ -86,14 +86,19 @@ export interface Freeze {
   renewed_at: string;
 }
 
+export type ShouldBe = "HONEST" | "CRIMINAL";
+
 export interface StepCorrection {
   correction_key: number;
   written_by: string;
   why: string;
+  should_be: ShouldBe | null;
   written_at: string;
 }
 
-export interface CorrectionSummary extends StepCorrection {
+export interface CorrectionSummary extends Omit<StepCorrection, "should_be"> {
+  /** Later cases where it counted */
+  used_in: number[];
   case_key: number;
   case_id: string;
   run_id: string;
@@ -128,6 +133,9 @@ export interface Step {
   evidence: string[];
   unsure: string | null;
   corrections: StepCorrection[];
+  /** A correction of this step counts in later, similar cases. */
+  can_teach: boolean;
+  learned_from: { case_key: number; case_id: string; run_id: string; why: string } | null;
 }
 
 /** An account that stolen money reached. Only its own bank gets the account's id. */

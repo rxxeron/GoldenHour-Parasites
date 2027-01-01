@@ -66,6 +66,14 @@ class Freeze:
 
 
 @dataclass(frozen=True)
+class Lesson:
+    case_key: int
+    case_id: str
+    run_id: str
+    why: str
+
+
+@dataclass(frozen=True)
 class Step:
     step_key: int
     at: datetime
@@ -77,6 +85,8 @@ class Step:
     evidence: list[str]
     unsure: str | None
     corrections: list[StepCorrection]
+    can_teach: bool  # A correction of this step counts in later, similar cases
+    learned_from: Lesson | None  # The correction by this bank that counted here
 
 
 @dataclass(frozen=True)
@@ -194,7 +204,8 @@ async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | N
         bank,
     )
     step_rows = await db.fetch(
-        """select step_key, at, kind, summary, result, reason, documents, evidence, unsure
+        """select step_key, at, kind, summary, result, reason, documents, evidence, unsure, correction_key,
+                  pattern <> '{}' as can_teach
            from steps
            where case_key = $1
            order by at, step_key""",
@@ -215,6 +226,7 @@ async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | N
         case_key,
     )
     movements = await case_movements(db, case_key, bank, row["bank"])
+    lessons = await _lessons(db, bank, [step["correction_key"] for step in step_rows])
     linked = await linked_cases_for(db, case_key, bank)
     return CaseDetail(
         case_key=row["case_key"],
@@ -234,7 +246,13 @@ async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | N
         report_to_bank=privacy.hide_accounts(row["report_to_bank"]) if is_home else None,
         freezes=[Freeze(**f) for f in freeze_rows],
         steps=[
-            Step(**privacy.step(dict(step), is_home=is_home), corrections=written.get(step["step_key"], []))
+            Step(
+                **privacy.step(
+                    {name: value for name, value in step.items() if name != "correction_key"}, is_home=is_home
+                ),
+                corrections=written.get(step["step_key"], []),
+                learned_from=lessons.get(step["correction_key"]),
+            )
             for step in step_rows
         ],
         customer_name=caller["customer_name"] if caller and is_home else None,
@@ -245,3 +263,16 @@ async def get_case(db: asyncpg.Pool, bank: str, case_key: int) -> CaseDetail | N
         llm_cost_usd=cost["usd"],
         llm_calls=cost["calls"],
     )
+
+
+async def _lessons(db: asyncpg.Pool, bank: str, correction_keys: list[int | None]) -> dict[int, Lesson]:
+    """This bank's own corrections. What another bank's officer wrote stays there."""
+    rows = await db.fetch(
+        """select o.correction_key, o.why, c.case_key, c.case_id, r.run_id
+           from officer_corrections o join steps s using (step_key) join cases c using (case_key)
+           join runs r on r.run_key = c.run_key
+           where o.correction_key = any($1::bigint[]) and o.bank = $2""",
+        [key for key in correction_keys if key],
+        bank,
+    )
+    return {row["correction_key"]: Lesson(row["case_key"], row["case_id"], row["run_id"], row["why"]) for row in rows}

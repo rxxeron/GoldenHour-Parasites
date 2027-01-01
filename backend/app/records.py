@@ -20,11 +20,13 @@ async def add_step(
     documents: Sequence[str] = (),
     evidence: Sequence[str] = (),
     unsure: str | None = None,
+    pattern: Sequence[str] = (),
+    correction_key: int | None = None,
 ) -> None:
     await db.execute(
         """insert into steps (run_key, case_key, message_id, at, kind, summary, result, reason,
-                              documents, evidence, unsure)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) on conflict do nothing""",
+                              documents, evidence, unsure, pattern, correction_key)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) on conflict do nothing""",
         run_key,
         case_key,
         message_id,
@@ -36,4 +38,6 @@ async def add_step(
         list(documents),
         list(evidence),
         unsure,
+        list(pattern),
+        correction_key,
     )
