@@ -2,6 +2,7 @@ import { type ReactNode, useState } from "react";
 import type { ActivityAiCall, AdminCaseBrief, AiCall, BankDocument, CaseFile, Step } from "./api";
 import { Chip } from "./Chip";
 import { findDocument } from "./DocumentModal";
+import { EvidenceChip, FileLink } from "./Evidence";
 import { capital, clock, count, dollars, outcome, plain, taka, type Tone, useBankNames } from "./words";
 
 export type Actor = "ai" | "code" | "bank" | "customer" | "system";
@@ -72,15 +73,6 @@ export function describeAiCall(task: string, model: string): { meta: ActorMeta; 
     },
     title: info.label,
   };
-}
-
-export function labelEvidence(ref: string): string {
-  if (/^TX-/i.test(ref)) return `Transfer ${ref}`;
-  if (/^MSG-/i.test(ref)) return `Message ${ref}`;
-  if (/^ST-/i.test(ref)) return `Caller statement ${ref}`;
-  if (/^FZ-/i.test(ref)) return `Freeze ${ref}`;
-  if (/^(BC|DW|NB|OH|SK)-\d+$/i.test(ref)) return `Account ${ref}`;
-  return ref;
 }
 
 export interface FlowStepLike {
@@ -282,7 +274,6 @@ export function SupportingDocsPanel({
   runKey,
   onOpenDoc,
 }: SupportingDocsPanelProps) {
-  const names = useBankNames();
   const ruleIds = [...new Set([...steps.flatMap((s) => s.documents ?? []), ...freezeBases])];
   const evidenceIds = [...new Set(steps.flatMap((s) => s.evidence ?? []))];
 
@@ -332,10 +323,8 @@ export function SupportingDocsPanel({
             {files.length > 0 && (
               <ul className="support-list">
                 {files.map((file) => (
-                  <li key={file.id} className="file-pill">
-                    <span className="file-tag">FILE</span>
-                    <strong>{file.name}</strong>
-                    {file.content_type && <small>{file.content_type.replace("application/", "").toUpperCase()}</small>}
+                  <li key={file.id}>
+                    <FileLink file={file} />
                   </li>
                 ))}
               </ul>
@@ -343,9 +332,7 @@ export function SupportingDocsPanel({
             {evidenceIds.length > 0 && (
               <div className="evidence-wrap">
                 {evidenceIds.map((ev) => (
-                  <span key={ev} className="reference">
-                    {labelEvidence(plain(ev, names))}
-                  </span>
+                  <EvidenceChip key={ev} id={ev} />
                 ))}
               </div>
             )}
@@ -715,9 +702,7 @@ function DefaultStepBody({
         <div className="line">
           <small>Evidence</small>
           {[...new Set(step.evidence)].map((ev) => (
-            <span key={ev} className="reference">
-              {labelEvidence(plain(ev, names))}
-            </span>
+            <EvidenceChip key={ev} id={ev} />
           ))}
         </div>
       )}

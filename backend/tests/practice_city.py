@@ -31,6 +31,7 @@ class City:
         self.requests: list[dict] = []
         self.replies: list[str] = []
         self.closed: dict | None = None
+        self.cases = 0
         self._results: dict[str, dict] = {}
 
     # Writing the records
@@ -110,7 +111,8 @@ class CityApi:
         return self._city.files[url.rpartition("/")[2]]
 
     async def open_case(self, run_id: str, message_id: str) -> str:
-        return "K-1"
+        self._city.cases += 1
+        return f"K-{self._city.cases}"
 
     async def reply(self, run_id: str, message_id: str, text: str) -> None:
         self._city.replies.append(text)
@@ -209,12 +211,22 @@ def payment(ref: str | None, amount: int) -> dict:
 
 
 async def write_to_us(
-    db: asyncpg.Pool, city: City, accounts: list[str], text: str, model: FooledModel, *, opinion: float | None = 1.0
-) -> None:
-    """A customer writes, and we work until nothing is left to do. `opinion` is what the decision model thinks."""
+    db: asyncpg.Pool,
+    city: City,
+    accounts: list[str],
+    text: str,
+    model: FooledModel,
+    *,
+    opinion: float | None = 1.0,
+    run_key: int | None = None,
+) -> int:
+    """A customer writes, and we work until nothing is left to do. `opinion` is what the decision model thinks.
+
+    Returns the run, so that somebody else can write in the same one.
+    """
     await db.execute(LLM_TABLES)
     await prepare_portal(db)  # Officer corrections are kept in the portal's tables
-    run_key = await db.fetchval(
+    run_key = run_key or await db.fetchval(
         """insert into runs (city_url, run_id, status, ends_at, seconds_per_minute)
            values ('city', 'R-1', 'RUNNING', $1, 9) returning run_key""",
         START + timedelta(hours=2),
@@ -230,7 +242,7 @@ async def write_to_us(
         SimpleNamespace(db=db, city=api, llm=model, advisor=advisor, clock=Clock(city), signals=Signals(), rules=rules)
     )
     message = {
-        "id": "MSG-1",
+        "id": f"MSG-{city.cases + 1}",
         "at": START.isoformat(),
         "bank": BANKS[accounts[0][:2]],
         "customer": {"id": f"C-{accounts[0]}", "name": city.accounts[accounts[0]]["owner"], "accounts": accounts},
@@ -243,3 +255,4 @@ async def write_to_us(
         await asyncio.gather(*desk._work)
     failed = await db.fetchval("select count(*) from cases where closed_at is null")
     assert not failed, "The case was never closed"
+    return run_key

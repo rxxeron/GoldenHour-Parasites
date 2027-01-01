@@ -8,6 +8,7 @@ import {
   SupportingDocsPanel,
 } from "../DecisionFlow";
 import { DocumentModal, findDocument } from "../DocumentModal";
+import { EvidenceContext, EvidenceModal } from "../Evidence";
 import { LiveBadge } from "../LiveBadge";
 import { MoneyBar } from "../MoneyBar";
 import { MoneyMap } from "../MoneyMap";
@@ -21,10 +22,12 @@ export function CasePage({ caseKey }: { caseKey: string }) {
   const { data: item, error, updatedAt, reload } = useLoaded<CaseDetail>(`/cases/${caseKey}`, LIVE);
   const docs = useLoaded<BankDocument[]>("/documents");
   const [openDocId, setOpenDocId] = useState<string | null>(null);
+  const [openEvidenceId, setOpenEvidenceId] = useState<string | null>(null);
   const names = useBankNames();
+  const source = { caseKey: Number(caseKey), isAdmin: false, isHome: item?.role === "HOME", open: setOpenEvidenceId };
 
   return (
-    <>
+    <EvidenceContext value={source}>
       <header className="stack tight">
         <div className="toolbar">
           <a href="#/cases">← All cases</a>
@@ -112,9 +115,10 @@ export function CasePage({ caseKey }: { caseKey: string }) {
             documents={docs.data ?? []}
             onClose={() => setOpenDocId(null)}
           />
+          {openEvidenceId && <EvidenceModal evidenceId={openEvidenceId} onClose={() => setOpenEvidenceId(null)} />}
         </>
       )}
-    </>
+    </EvidenceContext>
   );
 }
 

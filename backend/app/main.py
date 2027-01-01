@@ -24,6 +24,7 @@ from app.llm.advisor import Advisor
 from app.llm.client import open_llm
 from app.log_privacy import keep_logs_private
 from app.portal.api import router as portal_api
+from app.portal.evidence import EvidenceRoom
 from app.portal.setup import prepare_portal
 from app.rules.documents import load_library
 from app.rules.finder import open_rule_book
@@ -78,12 +79,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.settings = settings
     app.state.db = db
     app.state.intake = intake
+    app.state.evidence = evidence = EvidenceRoom(db, city, settings.city_url)
 
     worker_task = asyncio.create_task(start_worker())
     app.state.worker_task = worker_task
     background = [
         worker_task,
         asyncio.create_task(load_docs()),
+        asyncio.create_task(evidence.keep_copies()),
     ]
     yield
     for task in background:
