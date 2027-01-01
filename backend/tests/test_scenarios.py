@@ -4,6 +4,7 @@ import pytest
 from practice_city import City, FooledModel, payment, write_to_us
 
 from app.cases import replies
+from app.portal.money_map import linked_cases_for, list_linked_clusters
 
 STEADY = [5_000, 40_000, 38_000, 42_000, 40_000, 41_000]
 ASLEEP = [0, 0, 0, 0, 5_000, 4_000]
@@ -87,3 +88,26 @@ async def test_wrong_account_regret_freezes_nobody(db, city):
     assert frozen(city) == {}
     assert city.closed["outcome"] == "REJECTED"
     assert city.closed["message_to_caller"] == replies.NOT_A_THEFT["ENGLISH"]
+
+
+async def test_victims_of_the_same_thief_are_linked_and_others_are_not(db, city):
+    city.account("DW-1002", "PERSONAL", "Rina", STEADY)
+    city.account("BC-1003", "PERSONAL", "Jamal", STEADY)
+    run_key = None
+    for victim, thief, amount in (
+        ("BC-1001", "NB-2001", 20_000),
+        ("DW-1002", "NB-2001", 15_000),
+        ("BC-1003", "BC-2001", 18_000),
+    ):
+        ref = city.pay(victim, thief, amount, minutes_ago=30)
+        model = report(ref, amount, how="NOT_THEM")
+        run_key = await write_to_us(db, city, [victim], f"{ref} stolen", model, run_key=run_key)
+    first, second, third = [row["case_key"] for row in await db.fetch("select case_key from cases order by case_key")]
+
+    (linked,) = await linked_cases_for(db, first, "BCB")
+    assert (linked.case_key, linked.shared_accounts) == (second, ["NB-2001"])
+    assert linked.can_open is False  # It belongs to a customer of another bank
+    assert await linked_cases_for(db, third, "BCB") == []
+    (cluster,) = await list_linked_clusters(db, "NEON")
+    assert cluster.account_id == "NB-2001"
+    assert {case.case_key for case in cluster.cases} == {first, second}

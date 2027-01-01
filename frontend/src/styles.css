@@ -1411,6 +1411,50 @@ button.rule-chip-btn:hover {
   letter-spacing: 0.04em;
 }
 
+a.evidence-chip {
+  padding: 2px 10px;
+  background: var(--gold-soft);
+  border: 1px solid #f0d07a;
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+a.file-pill {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+a.file-pill:hover,
+a.evidence-chip:hover {
+  border-color: var(--ink);
+}
+
+.evidence-facts {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.evidence-facts dt {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.evidence-facts dd {
+  margin: 0;
+  font-size: 18px;
+}
+
+.evidence-words {
+  margin: 0;
+  padding: 12px 16px;
+  background: var(--action-soft);
+  border-radius: 8px;
+  font-size: 17px;
+}
+
 .evidence-wrap {
   display: flex;
   flex-wrap: wrap;

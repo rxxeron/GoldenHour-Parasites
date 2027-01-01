@@ -2,6 +2,7 @@ import { type SyntheticEvent, useState } from "react";
 import { ApiError, type BankDocument, post, type ShouldBe, type Step } from "../api";
 import { Chip } from "../Chip";
 import { findDocument } from "../DocumentModal";
+import { EvidenceChip } from "../Evidence";
 import { capital, clock, plain, type Tone, useBankNames } from "../words";
 
 const CAN_BE_WRONG = new Set(["ASSESS", "DECISION", "CLOSE"]);
@@ -52,7 +53,14 @@ export function StepBody({ caseKey, step, onCorrected, documents = [], runKey, o
       {details && <p>{capital(plain(details, names))}</p>}
       {step.reason && <p className="soft">{capital(plain(step.reason, names))}.</p>}
       <References name="Supporting rule" items={step.documents} documents={documents} runKey={runKey} onOpenDoc={onOpenDoc} />
-      <References name="Evidence" items={step.evidence} />
+      {step.evidence.length > 0 && (
+        <div className="line">
+          <small>Evidence</small>
+          {[...new Set(step.evidence)].map((id) => (
+            <EvidenceChip key={id} id={id} />
+          ))}
+        </div>
+      )}
       {step.unsure && <p className="doubt">Unsure: {plain(step.unsure, names)}</p>}
       {step.learned_from && (
         <div className="panel blue">

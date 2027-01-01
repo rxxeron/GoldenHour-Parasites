@@ -1,14 +1,19 @@
 """The routes that the front end calls."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Annotated
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import AfterValidator, BaseModel, Field
 
+from app.engine.city import CityError
 from app.portal import accounts, banks, cases, corrections, documents, money_map, network, notices, overview
 from app.portal import admin as admin_metrics
 from app.portal.access import COOKIE, ActiveOfficer, Database, SignedIn, admin
+from app.portal.evidence import Evidence, EvidenceRoom, OnlyForTheHomeBank
 from app.portal.floods import not_a_flood, refund_sign_in, reject_spray_probe, start_sign_in
 from app.portal.privacy import Privacy
 
@@ -147,6 +152,63 @@ async def get_case(case_key: Key, officer: ActiveOfficer, db: Database) -> cases
     if detail is None:
         raise HTTPException(404, "There is no such case.")
     return detail
+
+
+EvidenceId = Annotated[str, Path(pattern=r"^[A-Z]{1,3}-[0-9]{1,12}$")]
+
+
+def evidence_room(request: Request) -> EvidenceRoom:
+    return request.app.state.evidence
+
+
+Room = Annotated[EvidenceRoom, Depends(evidence_room)]
+
+
+@router.get("/cases/{case_key}/evidence/{evidence_id}")
+async def open_evidence(case_key: Key, evidence_id: EvidenceId, officer: ActiveOfficer, room: Room) -> Evidence:
+    return await _open_evidence(room, case_key, evidence_id, officer.bank)
+
+
+@router.get("/cases/{case_key}/files/{file_id}")
+async def open_file(case_key: Key, file_id: EvidenceId, officer: ActiveOfficer, room: Room) -> Response:
+    return await _open_file(room, case_key, file_id, officer.bank)
+
+
+@admin_router.get("/cases/{case_key}/evidence/{evidence_id}")
+async def open_evidence_as_admin(case_key: Key, evidence_id: EvidenceId, room: Room) -> Evidence:
+    return await _open_evidence(room, case_key, evidence_id, None)
+
+
+@admin_router.get("/cases/{case_key}/files/{file_id}")
+async def open_file_as_admin(case_key: Key, file_id: EvidenceId, room: Room) -> Response:
+    return await _open_file(room, case_key, file_id, None)
+
+
+async def _open_evidence(room: EvidenceRoom, case_key: int, evidence_id: str, bank: str | None) -> Evidence:
+    with _evidence_problems():
+        found = await room.open(case_key, evidence_id, bank)
+    if found is None:
+        raise HTTPException(404, "We have no copy of this evidence.")
+    return found
+
+
+async def _open_file(room: EvidenceRoom, case_key: int, file_id: str, bank: str | None) -> Response:
+    with _evidence_problems():
+        body = await room.file(case_key, file_id, bank)
+    if body is None or not body.startswith(b"%PDF"):  # Never show anything else that a caller sent
+        raise HTTPException(404, "We have no copy of this file.")
+    headers = {"Content-Disposition": f'inline; filename="{file_id}.pdf"', "Cache-Control": "private, no-store"}
+    return Response(body, media_type="application/pdf", headers=headers)
+
+
+@contextmanager
+def _evidence_problems() -> Iterator[None]:
+    try:
+        yield
+    except OnlyForTheHomeBank as error:
+        raise HTTPException(403, "Only the customer's own bank can see what they wrote or sent.") from error
+    except (CityError, httpx.HTTPError) as error:
+        raise HTTPException(503, "The bank's records can't be reached right now. Try again in a moment.") from error
 
 
 @router.get("/freezes")

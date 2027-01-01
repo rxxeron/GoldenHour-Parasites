@@ -136,6 +136,16 @@ Neon's circular says that a temporary freeze lasts 30 minutes. In our test the c
 
 **Rejected:** Hiding cross-bank cases from the receiving bank, which would leave officers with unexplained freezes. Sharing the entire case record across banks, which would leak customer IDs and replies across institutions.
 
+## Officers can open the evidence, and we keep our own copy
+
+**Chosen:** Each transfer, caller's answer and PDF behind a decision opens from the case page. A background task copies the transfers and PDFs of a case into our database once it is closed. Only the customer's own bank can open what the customer wrote or sent. The bank that froze the money sees the transfers, with other banks' account ids hidden.
+
+**Why:** A reason is worth little if nobody can check what it rests on, and the city may not be there later.
+
+**Rejected:** Copying while the case is open, because the investigation needs the city more than the copy does. Until the case is closed, a click asks the city.
+
+**Limit:** A PDF is shown as it came. It can name an account at another bank, because the customer sent it that way.
+
 ## Linked cases and the money map
 
 **Chosen:** Both derive from the shared `movements` table plus each account's latest `ASSESS` verdict in `steps` (and `freezes`). Two cases link only within the same run when stolen money reached a shared non-`CASH` account judged `CRIMINAL` (or frozen) and not judged `HONEST` in either case. On a cross-bank `FREEZE_BANK` view, the money map shows only hops touching that bank and masks the home bank's originating victim account; linked cases from other banks show only case ID, bank and amount (`can_open: false`). An account's id shows only to the bank that holds it. The victim's own bank sees how much was frozen at each stop.

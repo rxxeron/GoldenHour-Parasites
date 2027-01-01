@@ -138,6 +138,15 @@ export interface CaseFile {
   content_type: string;
 }
 
+/** What stands behind a decision: a bank's transfer, or what a caller answered. */
+export interface Evidence {
+  title: string;
+  at: string | null;
+  text: string | null;
+  facts: [string, string][];
+  files: CaseFile[];
+}
+
 export interface AiCall {
   call_key: number;
   at: string;

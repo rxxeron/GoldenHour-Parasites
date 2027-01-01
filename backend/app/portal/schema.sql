@@ -62,6 +62,15 @@ create table if not exists officer_corrections (
 alter table officer_corrections add column if not exists should_be text check (should_be in ('HONEST', 'CRIMINAL'));
 create index if not exists officer_corrections_by_step on officer_corrections (step_key);
 
+-- Transfers and PDFs that decisions rest on, copied from the city. Both are empty when the city had no such thing.
+create table if not exists kept_evidence (
+    run_key     bigint not null references runs,
+    evidence_id text not null,                             -- the city's id, such as TX-1 or F-1
+    record      jsonb,
+    file        bytea,
+    primary key (run_key, evidence_id)
+);
+
 -- Where the stolen money of each theft stands now. Cases that turned out to be no theft, or a repeat, are left out.
 create or replace view case_money as
 select c.case_key, c.run_key, c.bank, c.stolen_amount as stolen, f.frozen, f.for_now, m.cash,

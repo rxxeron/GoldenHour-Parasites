@@ -22,6 +22,7 @@ import {
   SupportingDocsPanel,
 } from "../DecisionFlow";
 import { DocumentModal } from "../DocumentModal";
+import { EvidenceContext, EvidenceModal } from "../Evidence";
 import { ListNote } from "../ListNote";
 import { LiveBadge } from "../LiveBadge";
 import { addUp, MoneyBar, MoneyHeadline } from "../MoneyBar";
@@ -298,6 +299,9 @@ function DecisionFlowSection({
   const names = useBankNames();
   const [view, setView] = useState<"cases" | "stream">("cases");
   const [chosenGroup, setChosenGroup] = useState<string>();
+  const [openEvidenceId, setOpenEvidenceId] = useState<string | null>(null);
+  const evidenceOf = (caseKey: number | null) =>
+    caseKey === null ? null : { caseKey, isAdmin: true, isHome: true, open: setOpenEvidenceId };
 
   const briefByCase = new Map((cases ?? []).map((item) => [item.case_key, item]));
   const scopedSteps = (steps ?? []).filter((step) => selectedRunKey === undefined || step.run_key === selectedRunKey);
@@ -418,28 +422,31 @@ function DecisionFlowSection({
             <CasePipelineRibbon steps={activeGroup.steps} aiCalls={activeGroup.aiCalls} />
           )}
 
-          {activeGroup.caseKey !== null && (
-            <SupportingDocsPanel
+          <EvidenceContext value={evidenceOf(activeGroup.caseKey)}>
+            {activeGroup.caseKey !== null && (
+              <SupportingDocsPanel
+                steps={activeGroup.steps}
+                aiCalls={activeGroup.aiCalls}
+                files={briefByCase.get(activeGroup.caseKey)?.files}
+                freezeBases={briefByCase.get(activeGroup.caseKey)?.freezes.map((f) => f.basis)}
+                documents={documents}
+                runKey={activeGroup.runKey}
+                onOpenDoc={onOpenDoc}
+              />
+            )}
+
+            <FlowTimeline
+              key={`${activeGroup.key}-${selectedRunKey ?? "all"}`}
               steps={activeGroup.steps}
               aiCalls={activeGroup.aiCalls}
-              files={briefByCase.get(activeGroup.caseKey)?.files}
-              freezeBases={briefByCase.get(activeGroup.caseKey)?.freezes.map((f) => f.basis)}
               documents={documents}
               runKey={activeGroup.runKey}
+              mergeAiIntoSteps={activeGroup.caseKey !== null}
+              defaultNewestFirst={false}
               onOpenDoc={onOpenDoc}
             />
-          )}
-
-          <FlowTimeline
-            key={`${activeGroup.key}-${selectedRunKey ?? "all"}`}
-            steps={activeGroup.steps}
-            aiCalls={activeGroup.aiCalls}
-            documents={documents}
-            runKey={activeGroup.runKey}
-            mergeAiIntoSteps={activeGroup.caseKey !== null}
-            defaultNewestFirst={false}
-            onOpenDoc={onOpenDoc}
-          />
+            {openEvidenceId && <EvidenceModal evidenceId={openEvidenceId} onClose={() => setOpenEvidenceId(null)} />}
+          </EvidenceContext>
         </div>
       )}
 
