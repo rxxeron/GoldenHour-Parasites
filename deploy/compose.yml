@@ -10,6 +10,7 @@ services:
   db:
     <<: *logs
     image: postgres:17-alpine
+    command: ["postgres", "-c", "log_error_verbosity=terse"]
     restart: unless-stopped
     environment:
       POSTGRES_DB: goldenhour

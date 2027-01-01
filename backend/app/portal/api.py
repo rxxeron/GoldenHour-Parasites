@@ -9,7 +9,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from app.portal import accounts, banks, cases, corrections, documents, money_map, notices, overview
 from app.portal import admin as admin_metrics
 from app.portal.access import COOKIE, ActiveOfficer, Database, SignedIn, admin
-from app.portal.floods import not_a_flood
+from app.portal.floods import clear_email_flood, not_a_flood, not_an_email_flood
 from app.portal.privacy import Privacy
 
 
@@ -68,9 +68,11 @@ async def sign_up(form: SignUp, db: Database) -> None:
 
 @router.post("/sign-in", status_code=204, dependencies=[Depends(not_a_flood)])
 async def sign_in(form: SignIn, db: Database, request: Request, response: Response) -> None:
+    not_an_email_flood(form.email)
     token = await accounts.open_session(db, form.email, form.password)
     if token is None:
         raise HTTPException(401, "The email or password is wrong.")
+    clear_email_flood(form.email)
     response.set_cookie(
         COOKIE,
         token,
