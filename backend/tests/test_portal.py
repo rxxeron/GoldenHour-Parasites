@@ -125,7 +125,7 @@ async def test_an_officer_reaches_no_admin_route(app):
 
 async def test_an_admin_is_not_an_officer(app):
     admin = await sign_in(app, ADMIN)
-    for path in ("/api/notices", "/api/documents", "/api/cases", "/api/freezes"):
+    for path in ("/api/notices", "/api/documents", "/api/cases", "/api/freezes", "/api/linked-cases"):
         assert (await admin.get(path)).status_code == 403, path
 
 
@@ -256,6 +256,114 @@ async def test_cross_bank_case_hides_home_customer_details_and_blocks_unrelated_
     assert (await sky.get("/api/cases")).json() == []
     assert (await sky.get("/api/freezes")).json() == []
     assert (await sky.get(f"/api/cases/{case_key}")).status_code == 404
+
+
+async def test_linked_cases_connect_shared_criminal_accounts_but_never_cash_or_honest(app, db):
+    bcb = await approved_officer(app, bank="BCB", email="officer@bcb.test")
+    neon = await approved_officer(app, bank="NEON", email="officer@neon.test")
+    sky = await approved_officer(app, bank="SKY", email="officer@sky.test")
+
+    run1 = await db.fetchval("insert into runs (city_url, run_id) values ('http://city', 'R-1') returning run_key")
+    run2 = await db.fetchval("insert into runs (city_url, run_id) values ('http://city', 'R-1') returning run_key")
+
+    async def make_case(run_key: int, case_id: str, bank: str) -> int:
+        return await db.fetchval(
+            """insert into cases (run_key, case_id, bank, customer_id, kind, stolen_amount, opened_at)
+               values ($1, $2, $3, 'U', 'THEFT', 20000, '2027-01-01T10:00:00Z') returning case_key""",
+            run_key,
+            case_id,
+            bank,
+        )
+
+    c1 = await make_case(run1, "C-1", "BCB")
+    c2 = await make_case(run1, "C-2", "BCB")
+    c_honest = await make_case(run1, "C-HONEST", "BCB")
+    c_cash = await make_case(run1, "C-CASH", "BCB")
+    c_other_bank = await make_case(run1, "C-SKY", "SKY")
+    c_other_run = await make_case(run2, "C-RUN2", "BCB")
+
+    # C-1, C-2 and C-SKY all send money to criminal mule MULE-9 at NEON.
+    # C-1 and C-HONEST share honest account SHOP-1 (must NOT link).
+    # C-1 and C-CASH both end at CASH (must NOT link).
+    # C-RUN2 uses MULE-9 in a different run (must NOT link).
+    await db.execute(
+        """insert into movements (case_key, ref, at, amount, from_account, to_account, to_bank)
+           values
+               ($1, 'T1', '2027-01-01T10:01:00Z', 20000, 'V-1',   'MULE-9', 'NEON'),
+               ($1, 'T2', '2027-01-01T10:02:00Z', 5000,  'MULE-9','CASH',   'NEON'),
+               ($1, 'T3', '2027-01-01T10:02:00Z', 2000,  'V-1',   'SHOP-1', 'BCB'),
+               ($2, 'T4', '2027-01-01T10:03:00Z', 15000, 'V-2',   'MULE-9', 'NEON'),
+               ($3, 'T5', '2027-01-01T10:04:00Z', 2000,  'V-3',   'SHOP-1', 'BCB'),
+               ($4, 'T6', '2027-01-01T10:05:00Z', 10000, 'V-4',   'CASH',   'BCB'),
+               ($5, 'T7', '2027-01-01T10:06:00Z', 18000, 'V-SKY', 'MULE-9', 'NEON'),
+               ($6, 'T8', '2027-01-01T10:01:00Z', 20000, 'V-R2',  'MULE-9', 'NEON')""",
+        c1,
+        c2,
+        c_honest,
+        c_cash,
+        c_other_bank,
+        c_other_run,
+    )
+    await db.execute(
+        """insert into steps (run_key, case_key, at, kind, summary, result, evidence)
+           values
+               ($1, $3, '2027-01-01T10:02:00Z', 'ASSESS', 'MULE-9', 'CRIMINAL (score 4)', array['T1', 'MULE-9']),
+               ($1, $3, '2027-01-01T10:02:00Z', 'ASSESS', 'SHOP-1', 'HONEST (score -2)',  array['T3', 'SHOP-1']),
+               ($1, $4, '2027-01-01T10:04:00Z', 'ASSESS', 'MULE-9', 'CRIMINAL (score 3)', array['T4', 'MULE-9']),
+               ($1, $5, '2027-01-01T10:05:00Z', 'ASSESS', 'SHOP-1', 'HONEST (score -1)',  array['T5', 'SHOP-1']),
+               ($1, $6, '2027-01-01T10:07:00Z', 'ASSESS', 'MULE-9', 'UNSURE (score 2)',   array['T7', 'MULE-9']),
+               ($2, $7, '2027-01-01T10:02:00Z', 'ASSESS', 'MULE-9', 'CRIMINAL (score 4)', array['T8', 'MULE-9'])""",
+        run1,
+        run2,
+        c1,
+        c2,
+        c_honest,
+        c_other_bank,
+        c_other_run,
+    )
+    # Add a freeze at NEON on C-1 so NEON can open C-1 and see its masked money map.
+    await db.execute(
+        """insert into freezes (run_key, freeze_id, case_key, bank, account_id, amount, kind, status, basis,
+                                since, renewed_at)
+           values ($1, 'F-MULE', $2, 'NEON', 'MULE-9', 15000, 'PERMANENT', 'ACTIVE', 'NB-M03',
+                   '2027-01-01T10:03:00Z', '2027-01-01T10:03:00Z')""",
+        run1,
+        c1,
+    )
+
+    detail = (await bcb.get(f"/api/cases/{c1}")).json()
+    # Full money map for home bank with verdicts attached.
+    assert [(m["ref"], m["to_account"], m["verdict"]) for m in detail["movements"]] == [
+        ("T1", "MULE-9", "CRIMINAL"),
+        ("T2", "CASH", None),
+        ("T3", "SHOP-1", "HONEST"),
+    ]
+    # Linked cases: C-2 (openable) and C-SKY (not openable by BCB). Never C-HONEST, C-CASH, or C-RUN2.
+    linked = {item["case_id"]: item for item in detail["linked_cases"]}
+    assert set(linked) == {"C-2", "C-SKY"}
+    assert linked["C-2"]["can_open"] is True
+    assert linked["C-SKY"]["can_open"] is False
+    assert linked["C-2"]["shared_accounts"] == ["MULE-9"]
+
+    # Freeze bank NEON sees masked victim source on C-1's money map and only hops touching NEON.
+    neon_detail = (await neon.get(f"/api/cases/{c1}")).json()
+    assert [(m["ref"], m["from_account"], m["to_account"]) for m in neon_detail["movements"]] == [
+        ("T1", "Victim (BCB)", "MULE-9"),
+        ("T2", "MULE-9", "CASH"),
+    ]
+
+    # Linked clusters endpoint returns the MULE-9 cluster for BCB, NEON, and SKY.
+    clusters = (await bcb.get("/api/linked-cases")).json()
+    assert len(clusters) == 1
+    assert clusters[0]["account_id"] == "MULE-9"
+    assert {c["case_id"] for c in clusters[0]["cases"]} == {"C-1", "C-2", "C-SKY"}
+    # SKY cannot open BCB's cases even though it sees the cluster.
+    sky_clusters = (await sky.get("/api/linked-cases")).json()
+    assert {c["case_id"]: c["can_open"] for c in sky_clusters[0]["cases"]} == {
+        "C-1": False,
+        "C-2": False,
+        "C-SKY": True,
+    }
 
 
 async def test_nobody_can_sign_up_as_an_admin_or_as_approved(app, db):
