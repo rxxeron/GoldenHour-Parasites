@@ -13,7 +13,18 @@
 | 3:15 to 3:45 | Last deploy, set the Evaluator URL and key, one last full run | `GET /v1/documents` works with the Evaluator key |
 | 3:45 | Make the repo public, send the form | Sent before 4:00 |
 
-**Stack:** Python and FastAPI, Postgres, React and TypeScript. It runs as one always-on container on Azure Container Apps, in a new resource group. We know this setup from Night Watch. Records must survive a restart, so nothing important lives only in memory.
+**Stack:** Python and FastAPI, Postgres, React and TypeScript. It runs in containers on one AWS Lightsail server, and a green `main` goes online by itself. See `deploy/README.md`. Records must survive a restart, so nothing important lives only in memory.
+
+## What is left at 11:15
+
+**Nika takes over the rest of Part 2 from Maze.** The portal, deployment, linked cases, money map and officer corrections are on `main`.
+
+- [ ] **Private logs:** merge #14. On `main`, only the team page hides phone numbers, and the backend's own logs don't yet.
+- [ ] **Other open pull requests:** #24 (changed rules with the real models), #32 (ask about a payment note before freezing) and #33 (more freeze tests).
+- [ ] **One-time code:** nothing sends one yet. Add it, or explain in `docs/decisions.md` why we don't need it.
+- [ ] **README** in the main folder: what this is, how to run it, and where things are.
+- [ ] **Diagrams** in the repo before 4:00. There are none yet.
+- [ ] **Before judging:** set `DEPLOY_PAUSED` to `true`, so that nothing changes the live version after 4:00.
 
 ## 9:00 to 10:00: together
 
