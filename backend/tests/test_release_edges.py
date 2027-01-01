@@ -58,7 +58,7 @@ async def test_confirm_again_ignores_unknown_freeze_and_notes_doubt_for_non_free
     model = FooledModel({})
     rules = await open_rule_book(db, model, api)
     tools = SimpleNamespace(db=db, city=api, llm=model, clock=Clock(city), signals=Signals(), rules=rules)
-    run = RunningRun(run_key=run_key, run_id="R-1", ends_at=START + timedelta(hours=2))
+    run = RunningRun(run_key=run_key, run_id="R-1", ends_at=START + timedelta(hours=2), seconds_per_minute=9)
 
     # Unknown freeze id is silently ignored
     await confirm_again(tools, run, "FZ-UNKNOWN", "BC-M04")

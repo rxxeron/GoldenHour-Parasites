@@ -161,7 +161,7 @@ async def test_advisor_returns_likelihood_and_saves_call(monkeypatch):
             json={"answers": {"theft": {"noul": 0.92}}, "usage": {"total_tokens": 500}},
         )
     )
-    adv = Advisor(db=None, api_key="k")  # type: ignore[arg-type]
+    adv = Advisor(None, "test-key")  # type: ignore[arg-type]
     await adv.close()
     adv._http = httpx.AsyncClient(transport=transport)
 
@@ -183,7 +183,7 @@ async def test_advisor_returns_likelihood_and_saves_call(monkeypatch):
     ],
 )
 async def test_advisor_returns_none_on_http_or_shape_error(response):
-    adv = Advisor(db=None, api_key="k")  # type: ignore[arg-type]
+    adv = Advisor(None, "test-key")  # type: ignore[arg-type]
     await adv.close()
     adv._http = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: response))
     assert await adv.likelihood_of_theft("material", CaseRef()) is None
