@@ -18,8 +18,14 @@
 			roll_size 50MiB
 			roll_keep 10
 		}
-		format json {
-			time_format iso8601
+		format filter {
+			wrap json {
+				time_format iso8601
+			}
+			fields {
+				request>uri regexp "\?.*" "?[redacted]"
+				request>headers>Referer delete
+			}
 		}
 	}
 	handle /version {
@@ -62,12 +68,18 @@
 # The team's own page. It asks for TEAM_PASSWORD itself.
 {$TEAM_SITE} {
 	log {
-		output file /var/log/caddy/requests.log {
+		output file /var/log/caddy/team.log {
 			roll_size 50MiB
 			roll_keep 10
 		}
-		format json {
-			time_format iso8601
+		format filter {
+			wrap json {
+				time_format iso8601
+			}
+			fields {
+				request>uri regexp "\?.*" "?[redacted]"
+				request>headers>Referer delete
+			}
 		}
 	}
 	# The page asks for news every 3 seconds, which would fill the log

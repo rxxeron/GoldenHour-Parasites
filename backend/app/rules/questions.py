@@ -85,9 +85,11 @@ async def answer_question(
         sources = [*[documents[each] for each in chosen], *await _notices(db, bank)]
         if not sources:
             return None
+        source_text = "\n\n".join(source.text for source in sources)
+        safe_question = question.replace("<", "&lt;").replace(">", "&gt;")
         material = (
-            f"Now: {now:%A %d %B %Y, %H:%M}\nAnswer in: {LANGUAGES[language]}\nThe question: {question}\n\n"
-            + "\n\n".join(source.text for source in sources)
+            f"Now: {now:%A %d %B %Y, %H:%M}\nAnswer in: {LANGUAGES[language]}\n"
+            f"<customer_question>\n{safe_question}\n</customer_question>\n\n{source_text}"
         )
         draft = await llm.ask("ANSWER_QUESTION", case, Draft, ANSWER, material)
     except LLMError as error:
@@ -96,7 +98,7 @@ async def answer_question(
     used = [source.id for source in sources if source.id in draft.sources]
     if not draft.answer or not used:
         return None
-    if made_up := _big_numbers(draft.answer) - _big_numbers(material):
+    if made_up := _big_numbers(draft.answer) - _big_numbers(source_text):
         logger.warning("Left out an answer with %s numbers that no document has", len(made_up))
         return None
     return Answer(draft.answer, used)
@@ -128,9 +130,14 @@ async def _documents_in_force(db: asyncpg.Pool, run_key: int | None, bank: str, 
     return [Source(row["document_id"], row["title"], str(row["effective"]), row["body"]) for row in rows]
 
 
+INTERNAL_FRAUD_DOCS = frozenset({"CN-01", "CN-02", "CN-03", "BC-C08", "NB-C16", "FC-02"})
+
+
 def _fraud_desk_documents(changes: list[asyncpg.Record]) -> set[str]:
     """The documents behind our rules, and what replaced them. They would teach a thief how freezes work."""
-    found = {rule.document for rule in RELEASE_RULES}.union(*(rule.sources for rule in FREEZE_RULES))
+    found = set(INTERNAL_FRAUD_DOCS) | {rule.document for rule in RELEASE_RULES}.union(
+        *(rule.sources for rule in FREEZE_RULES)
+    )
     replaced_by = {change["withdrawn"]: change["document"] for change in changes}
     for document in list(found):
         while document := replaced_by.pop(document, None):

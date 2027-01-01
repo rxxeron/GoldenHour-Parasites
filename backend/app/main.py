@@ -36,6 +36,7 @@ keep_logs_private()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    keep_logs_private()
     settings = load_settings()
     db = await open_pool(settings.database_url)
     await prepare_portal(db)
@@ -103,6 +104,18 @@ async def _hide_validation_input(_request: Request, error: RequestValidationErro
 
 app = FastAPI(title="Golden Hour", lifespan=lifespan)
 app.add_exception_handler(RequestValidationError, _hide_validation_input)
+
+
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+    return response
+
+
 app.include_router(event_api)
 app.include_router(portal_api)
 

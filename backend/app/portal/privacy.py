@@ -10,9 +10,9 @@ from app.portal import banks
 from app.portal.money_map import LinkedCase, LinkedCluster
 
 # A document id, such as BC-M04, has a letter after the dash
-ACCOUNT = re.compile(r"\b(BC|DW|NB|OH|SK)-\d+\b(?: at (?:BCB|DOEL|NEON|OHB|SKY)\b)?")
+ACCOUNT = re.compile(r"\b(BC|DW|NB|OH|SK)-\d+\b(?: at (?:BCB|DOEL|NEON|OHB|SKY)\b)?", re.IGNORECASE)
 BANK_OF = {"BC": "BCB", "DW": "DOEL", "NB": "NEON", "OH": "OHB", "SK": "SKY"}
-CALLERS_WORDS = {"MESSAGE", "ANSWER", "REPLY", "CLOSE"}  # Their result holds what the caller wrote, or our reply
+CALLERS_WORDS = {"MESSAGE", "ANSWER", "REPLY", "CLOSE", "NOTE", "FILE"}  # May hold caller text or file summaries
 
 
 @dataclass(frozen=True)
@@ -30,8 +30,7 @@ class Privacy:
     def step(self, step: dict[str, Any], *, is_home: bool) -> dict[str, Any]:
         if not is_home and step["kind"] in CALLERS_WORDS:
             step["result"] = None
-            if step["kind"] in ("MESSAGE", "CLOSE"):
-                step["reason"] = None
+            step["reason"] = None
         for field in ("summary", "result", "reason", "unsure"):
             step[field] = self.hide_accounts(step[field])
         step["evidence"] = [self.hide_accounts(item) for item in step["evidence"]]
@@ -48,5 +47,5 @@ class Privacy:
         )
 
     def _own_or_hidden(self, found: re.Match) -> str:
-        bank = BANK_OF[found[1]]
+        bank = BANK_OF[found[1].upper()]
         return found[0] if bank == self.bank else f"an account at {self.names[bank]}"
