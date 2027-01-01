@@ -279,3 +279,92 @@ async def test_malformed_lifecycle_events_return_422_and_health_checks_db_and_wo
         monkeypatch.setitem(app.state._state, "db", None)
         monkeypatch.setitem(app.state._state, "worker_task", done_task)
         assert (await client.get("/health")).status_code == 503
+
+
+def test_load_settings_rejects_empty_required_env_vars(monkeypatch):
+    from app import settings
+
+    monkeypatch.setattr(settings, "load_dotenv", lambda: None)
+    for key, val in {
+        "CITY_URL": "http://city.test",
+        "CITY_KEY": "   ",
+        "DATABASE_URL": "postgresql://localhost/db",
+        "GEMINI_API_KEY": "key",
+    }.items():
+        monkeypatch.setenv(key, val)
+    monkeypatch.delenv("MODAL_MODEL_URL", raising=False)
+    with pytest.raises(ValueError, match="CITY_KEY"):
+        settings.load_settings()
+
+    monkeypatch.setenv("CITY_KEY", "valid-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    with pytest.raises(ValueError, match="GEMINI_API_KEY"):
+        settings.load_settings()
+
+
+def test_worker_extends_retries_for_out_of_order_lookup_errors():
+    from app.engine.store import Event
+    from app.engine.worker import _retry_after
+
+    ev = Event(run_key=1, run_id="R-1", n=2, kind="MESSAGE", payload={}, attempts=6)
+    assert _retry_after(ev, LookupError("The run isn't running")) == 10.0
+    assert _retry_after(ev, RuntimeError("boom")) is None
+
+
+async def test_casefile_result_of_times_out_when_action_never_resolves():
+    from datetime import UTC, datetime, timedelta
+
+    from app.cases.casefile import CaseFile
+    from app.engine.clock import Clock
+    from app.engine.signals import Signals
+    from app.engine.store import RunningRun
+
+    now = datetime(2027, 1, 1, 23, 0, tzinfo=UTC)
+    clock = Clock()
+    clock.set(1, now, seconds_per_minute=1)
+    run = RunningRun(run_key=1, run_id="R-1", ends_at=now + timedelta(seconds=10), seconds_per_minute=1)
+
+    class NeverReadyCity:
+        async def action(self, _run_id: str, _action_id: str) -> dict:
+            return {"result": None}
+
+    tools = SimpleNamespace(db=None, city=NeverReadyCity(), clock=clock, signals=Signals())
+    case = CaseFile(tools, run, case_key=1, case_id="K-1")
+
+    async def no_event(*_args, **_kwargs):
+        return None
+
+    case._event = no_event  # type: ignore[method-assign]
+    with pytest.raises(TimeoutError, match="A-1"):
+        await case._result_of("A-1", now)
+
+
+async def test_desk_retries_failed_case_work_until_it_completes(monkeypatch):
+    from app.cases import desk as desk_mod
+
+    attempts = 0
+
+    class FlakyWorker:
+        def __init__(self, _case):
+            pass
+
+        async def work(self) -> None:
+            nonlocal attempts
+            attempts += 1
+            if attempts < 3:
+                raise ConnectionError("transient city glitch")
+
+    class OpenDB:
+        async def fetchval(self, _sql: str, *_args):
+            return True
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(desk_mod, "WORKERS", {"THEFT": FlakyWorker})
+    monkeypatch.setattr(desk_mod.asyncio, "sleep", no_sleep)
+    desk = desk_mod.Desk(SimpleNamespace(db=OpenDB()))
+    fake_case = SimpleNamespace(key=42, id="K-42", minutes_left=10.0)
+    desk._start(fake_case, "THEFT")
+    await asyncio.gather(*list(desk._work))
+    assert attempts == 3

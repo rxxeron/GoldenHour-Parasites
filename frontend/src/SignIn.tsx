@@ -1,23 +1,34 @@
-import { type SyntheticEvent, useState } from "react";
+import { type SyntheticEvent, useEffect, useState } from "react";
 import { ApiError, post } from "./api";
 import { useLoaded } from "./useLoaded";
+import { usePage } from "./usePage";
 
 export function SignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
-  const [isNew, setIsNew] = useState(false);
+  const [page = ""] = usePage();
+  const isNew = page === "sign-up";
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
 
+  // Clear typed password and errors whenever the user switches between sign-in and sign-up (including Back/Forward).
+  useEffect(() => {
+    setPassword("");
+    setProblem(undefined);
+  }, [isNew]);
+
   async function submit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    const { email, password, bank } = Object.fromEntries(new FormData(event.currentTarget));
+    const form = Object.fromEntries(new FormData(event.currentTarget));
+    const submittedPassword = password;
     setBusy(true);
     setProblem(undefined);
     try {
       if (isNew) {
-        await post("/sign-up", { email, password, bank });
-        setIsNew(false);
+        await post("/sign-up", { email: form.email, password: submittedPassword, bank: form.bank });
+        window.location.hash = "#/sign-in";
       }
-      await post("/sign-in", { email, password });
+      await post("/sign-in", { email: form.email, password: submittedPassword });
+      setPassword("");
       await onSignedIn();
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
@@ -28,8 +39,9 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
   }
 
   function switchForm() {
-    setIsNew(!isNew);
+    setPassword("");
     setProblem(undefined);
+    window.location.hash = isNew ? "#/sign-in" : "#/sign-up";
   }
 
   return (
@@ -51,6 +63,8 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
           <input
             name="password"
             type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
             autoComplete={isNew ? "new-password" : "current-password"}
             required
             minLength={isNew ? 10 : undefined}
