@@ -18,7 +18,10 @@ from app.engine.clock import Clock
 from app.engine.ledger import Ledger, Transfer
 from app.engine.signals import Signals
 from app.engine.store import RunningRun
-from app.llm.client import Llm, Purpose
+from app.llm.advisor import Advisor
+from app.llm.client import LLM
+from app.llm.costs import CaseRef
+from app.llm.messages import MessageFacts
 from app.records import add_step
 from app.rules.finder import RuleBook
 
@@ -33,7 +36,8 @@ class Tools:
 
     db: asyncpg.Pool
     city: City
-    llm: Llm
+    llm: LLM
+    advisor: Advisor
     clock: Clock
     signals: Signals
     rules: RuleBook
@@ -49,7 +53,7 @@ class Caller:
     body: str
     transfer_ref: str | None
     files: tuple[dict, ...]
-    understood: dict
+    facts: MessageFacts
 
 
 @dataclass(frozen=True)
@@ -89,8 +93,10 @@ class CaseFile:
         """City minutes until the case must be closed."""
         return (self.run.ends_at - CLOSE_BEFORE_END - self.now) / timedelta(minutes=1)
 
-    def purpose(self, name: str) -> Purpose:
-        return Purpose(name, self.run.run_key, self.key)
+    @property
+    def ref(self) -> CaseRef:
+        """So that an LLM call counts towards this case."""
+        return CaseRef(self.run.run_key, self.key)
 
     async def callers(self) -> list[Caller]:
         """Everyone who wrote about this matter, first one first."""
@@ -99,7 +105,20 @@ class CaseFile:
                from messages where case_key = $1 order by at, message_id""",
             self.key,
         )
-        return [Caller(**{**row, "accounts": tuple(row["accounts"]), "files": tuple(row["files"])}) for row in rows]
+        return [
+            Caller(
+                message_id=row["message_id"],
+                customer_id=row["customer_id"],
+                customer_name=row["customer_name"],
+                bank=row["bank"],
+                accounts=tuple(row["accounts"]),
+                body=row["body"],
+                transfer_ref=row["transfer_ref"],
+                files=tuple(row["files"]),
+                facts=MessageFacts.model_validate(row["understood"]),
+            )
+            for row in rows
+        ]
 
     async def something_new(self, minutes: float) -> None:
         """Until something happens in the city, or the time is up."""
